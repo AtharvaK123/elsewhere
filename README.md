@@ -33,6 +33,9 @@ Offices include reception, workstations, cubicles and a restroom. Gas stations h
 
 ### Graphics and performance
 
+[Visibility](src/visibility.js) tests the camera frustum and distance before map blocks enter the build queue. Map tiles and offline snapshots are shared data sources, so a download can include nearby features outside the view. Dense meshes are grouped into 64 m cells. When visibility changes, the renderer combines the visible indices into one draw per mesh. Cars and pedestrians use individual bounds. Geometry that crosses the edge of the screen remains eligible to avoid holes.
+
+
 The browser needs WebGL 2. Nearby terrain can display up to 24 instances of a photogrammetry rock model. Pixel resolution adjusts to frame time, and rendering pauses when the scene is offscreen. For slower devices, lower **View distance** and **Street life** in Settings.
 
 ## Run locally
@@ -63,7 +66,7 @@ Open [localhost on port 4173](http://127.0.0.1:4173/). Edit the source under `sr
 - **Settings → Street life:** adjust ambient pedestrian density from quiet streets (0) to a lively neighbourhood (100).
 - **Escape:** close menus and dialogs, or cancel a trip.
 
-The world is at real-world scale: one unit is one meter, the player is 1.7 m tall with eyes at 1.68 m, and the first-person view uses a natural 58° field of view. Building footprints and available heights come from the map; buildings without height information use an estimate. The world is built in chunks of roughly 150-300 m (each zoom-14 map tile split 8 x 8). The default view distance is 1,200 m. Every loaded block and its props stay resident in all directions throughout that distance, with an extra border for buildings crossing chunk edges. Walking and flight prefetch ahead of travel. Chunks unload only beyond an additional retention margin, so turning around or crossing a chunk boundary does not discard nearby streets. Origin changes on long journeys translate existing geometry instead of clearing the world. Distant scenery fades into a light atmospheric haze.
+The world is at real-world scale: one unit is one meter, the player is 1.7 m tall with eyes at 1.68 m, and the first-person view uses a natural 58° field of view. Building footprints and available heights come from the map; buildings without height information use an estimate. The world is built in chunks of roughly 150-300 m (each zoom-14 map tile split 8 x 8). The default view distance is 1,200 m. The camera frustum and view distance limit which blocks are requested. The engine also keeps blocks within 14 meters of the player for collisions. Turning away cancels obsolete requests and releases unused block geometry. A quick turn may briefly reveal gaps while new blocks stream in. Origin changes on long journeys translate existing geometry instead of clearing the world. Distant scenery fades into a light atmospheric haze.
 
 ## Street life
 
@@ -145,7 +148,7 @@ Other devices also need a reachable copy of the game. This development server li
 - `src/app.js`: game menus, travel, startup recovery, settings, and interaction.
 - `src/world.js`: renderer, player physics (walking, running, jumping, flying, roofs, curbs), collisions, traffic, lighting, landmarks.
 - `src/facades.js`: one shared shader for facades (windows, storefronts, night lights), painted props, swaying foliage, glowing lamps, glass, traffic signals, and animated water.
-- `src/chunks.js`: loads nearest chunks first, prefetches ahead, retains all in-range geometry, and shifts resident meshes when the origin changes.
+- `src/chunks.js`: schedules visible chunks nearest first and cancels obsolete work.
 - `src/footprints.js`: FEMA/ORNL fill-in footprints for unmapped U.S. buildings, with overlap and road-crossing checks.
 - `src/nature.js`: grass ground texture, instanced grass tufts, and where vegetation may not grow.
 - `src/structures.js` / `src/osm-details.js`: source geometry, semantic building and road matching, detail streaming, caching, and failure recovery.

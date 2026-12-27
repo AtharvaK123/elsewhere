@@ -63,9 +63,9 @@ export class Layers {
     this.dirty=false;this.size=w.chunks.chunks.size;this.last.copy(origin);
     const masses=[],rocks=[],temp=new T.Object3D(),color=new T.Color();
     for(const c of w.chunks.chunks.values()){
-      if(c.state!=='ready')continue;
-      for(const m of c.masses)if(this.mode==='blocks'||(m[0]-origin.x)**2+(m[1]-origin.z)**2<480**2)masses.push(m);
-      for(const r of c.stones)if((r[0]-origin.x)**2+(r[2]-origin.z)**2<55**2)rocks.push(r);
+      if(c.state!=='ready'||!c.group.visible)continue;
+      for(const m of c.masses)if((this.mode==='blocks'?w.sight.object(m[0],(m[5]+m[6])/2,m[1],Math.hypot(m[2],m[3],m[6]-m[5])/2):(m[0]-origin.x)**2+(m[1]-origin.z)**2<480**2))masses.push(m);
+      for(const r of c.stones)if(w.sight.object(r[0],r[1],r[2],1)&&(r[0]-origin.x)**2+(r[2]-origin.z)**2<55**2)rocks.push(r);
     }
     if(this.stones){
       this.stones.visible=this.mode==='finished';

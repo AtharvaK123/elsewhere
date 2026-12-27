@@ -125,7 +125,7 @@ export class Pedestrians {
         a.yaw += Math.atan2(Math.sin(target - a.yaw), Math.cos(target - a.yaw)) * Math.min(1, dt * 5);
       }
       a.moving += ((moving ? 1 : 0) - a.moving) * Math.min(1, dt * 9);
-      this.draw(a, index++, reduced);
+      if(!world.sight||world.sight.object(a.x,a.y+1,a.z,1.4))this.draw(a, index++, reduced);
     }
     for (const [name, mesh] of Object.entries(this.parts)) {
       mesh.count = index * (['eyes', 'arms', 'hands', 'thighs', 'shins', 'knees', 'shoes', 'straps'].includes(name) ? 2 : 1);

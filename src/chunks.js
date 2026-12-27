@@ -1,3 +1,4 @@
+import {partition} from './visibility.js';
 import * as THREE from 'three';
 import { project, unproject } from './geo.js';
 import { geometryFromArrays } from './props.js';
@@ -62,16 +63,31 @@ export class ChunkManager {
   request(entry, { signal, origin = this.origin, source = this.source, tileJSONUrl = this.tileJSONUrl, landmarks = this.landmarks } = {}) {
     return this.client.chunk({ tile: entry.tile, chunk: entry.index, origin: { lat: origin.lat, lon: origin.lon }, source, tileJSONUrl, landmarks }, { signal });
   }
+  // A small safety region keeps player collisions independent of camera yaw.
+  needed(entry,sight=this.sight){
+    return !sight||entry.distance<=14||sight.block(entry.bounds);
+  }
+  cull(sight){
+    this.sight=sight;
+    for(const c of this.chunks.values()){
+      if(!c.group)continue;
+      const show=sight.block(c.bounds);
+      c.group.visible=show;
+      if(!show)continue;
+      c.group.updateMatrix();
+      for(const o of [c.shell,c.detail])if(o?.visible)o.selectCells?.(sight,c.group.matrix);
+    }
+  }
   // Called a few times per second with the player's position and velocity (m/s).
   update(x, z, vx = 0, vz = 0) {
     if (!this.origin) return;
     const wanted = new Map();
     const size = chunkMeters(unproject(x, z, this.origin).lat);
     // A border of resident chunks covers buildings that extend beyond their owner cell.
-    for (const entry of chunksAround(this.origin, x, z, this.renderDistance + size)) wanted.set(entry.key, entry);
+    for (const entry of chunksAround(this.origin, x, z, this.renderDistance + (this.sight?0:size))) if(this.needed(entry))wanted.set(entry.key, entry);
     // Look ahead along the direction of travel so fast flight never outruns the world.
     const speed = Math.hypot(vx, vz);
-    if (speed > .1) {
+    if (!this.sight && speed > .1) {
       const ahead = Math.min(this.renderDistance, Math.max(size, speed * 6));
       for (const entry of chunksAround(this.origin, x + vx / speed * ahead, z + vz / speed * ahead, this.renderDistance * .6)) {
         if (!wanted.has(entry.key)) wanted.set(entry.key, { ...entry, distance: entry.distance + ahead * .5 });
@@ -79,6 +95,9 @@ export class ChunkManager {
     }
     for (const [key, chunk] of this.chunks) {
       if(chunk.grass)chunk.grass.visible=distanceToBounds(x,z,chunk.bounds)<70;
+      if(this.sight&&!wanted.has(key)){
+        this.dispose(chunk);this.chunks.delete(key);continue;
+      }
       const far = distanceToBounds(x, z, chunk.bounds) > this.renderDistance + size * 2;
       if (far && !wanted.has(key)) { this.dispose(chunk); this.chunks.delete(key); }
     }
@@ -119,7 +138,11 @@ export class ChunkManager {
   // Turns worker output into meshes and collision shapes.
   adopt(chunk, data) {
     const group = new THREE.Group(); group.name = 'chunk ' + chunk.key;
-    const add = (arrays, material, { cast = false, receive = true } = {}) => { const geometry = geometryFromArrays(arrays); if (!geometry) return null; const mesh = new THREE.Mesh(geometry, material); mesh.castShadow = cast; mesh.receiveShadow = receive; group.add(mesh); return mesh; };
+    const add = (arrays, material, { cast = false, receive = true } = {}) => { const geometry = geometryFromArrays(arrays); if (!geometry) return null;
+      if(cast&&geometry.attributes.position.count>6500&&this.sight){
+        const cells=partition(geometry,material,cast);group.add(cells);return cells;
+      }
+      const mesh = new THREE.Mesh(geometry, material); mesh.castShadow = cast; mesh.receiveShadow = receive; group.add(mesh); return mesh; };
     chunk.paving=add(data.ground, this.materials.ground || this.materials.solid);
     chunk.shell=add(data.solid, this.materials.solid, { cast: true });
     chunk.detail = add(data.detail, this.materials.solid, { cast: true });
@@ -134,7 +157,7 @@ export class ChunkManager {
     Object.assign(chunk, { state: 'ready', group, masses:data.masses||[],venues:data.venues||[],stones:data.stones||[],colliders: data.colliders, carRoads: data.carRoads, pedestrianRoutes: data.pedestrianRoutes || [], storefronts: data.shopSigns || [], mapLabels:data.mapLabels||[], structures:data.structures||{}, buildingCount: data.buildingCount, urban: data.urban, controller: null });
     // Retention uses the actual geometry extent too, including large buildings and bridges.
     const actual = new THREE.Box3().setFromObject(group);
-    if (!actual.isEmpty()) chunk.bounds = { minX: Math.min(chunk.bounds.minX, actual.min.x), maxX: Math.max(chunk.bounds.maxX, actual.max.x), minZ: Math.min(chunk.bounds.minZ, actual.min.z), maxZ: Math.max(chunk.bounds.maxZ, actual.max.z) };
+    if (!actual.isEmpty()) chunk.bounds = { minY:Math.min(0,actual.min.y),maxY:Math.max(2,actual.max.y),minX: Math.min(chunk.bounds.minX, actual.min.x), maxX: Math.max(chunk.bounds.maxX, actual.max.x), minZ: Math.min(chunk.bounds.minZ, actual.min.z), maxZ: Math.max(chunk.bounds.maxZ, actual.max.z) };
     this.provider = data.provider; this.buildingCount += data.buildingCount;
     this.root.add(group); this.addColliders(data.colliders);
     this.onChunk?.(chunk);
@@ -152,8 +175,8 @@ export class ChunkManager {
   // Resolves with results to hand to `install`; rejects (world unchanged) if the map is unavailable.
   // Chunks inside `required` always load; farther ones load nearest first until `deadline`
   // (a performance.now() time), and anything left streams in after arrival.
-  async preload(origin, x, z, radius, { signal, source = 'live', tileJSONUrl, landmarks = [], onProgress, required = radius, deadline = Infinity } = {}) {
-    const entries = chunksAround(origin, x, z, radius);
+  async preload(origin, x, z, radius, { signal, source = 'live', tileJSONUrl, landmarks = [], onProgress, required = radius, deadline = Infinity, sight=this.sight } = {}) {
+    const entries = chunksAround(origin, x, z, radius).filter(e=>this.needed(e,sight));
       if (source === 'live') await this.client.tileJSON(tileJSONUrl, { signal });
       let done = 0;
       const results = [], queue = [...entries];
@@ -162,9 +185,9 @@ export class ChunkManager {
       return results;
   }
   // Downloads and decodes the map tiles under an area, so building its chunks only waits on geometry.
-  async prefetchTiles(origin, x, z, radius, { signal, tileJSONUrl } = {}) {
+  async prefetchTiles(origin, x, z, radius, { signal, tileJSONUrl, sight=this.sight } = {}) {
     await this.client.tileJSON(tileJSONUrl, { signal });
-    const tiles = new Map(); for (const entry of chunksAround(origin, x, z, radius)) tiles.set(entry.tile.x + '/' + entry.tile.y, entry.tile);
+    const tiles = new Map(); for (const entry of chunksAround(origin, x, z, radius)) if(this.needed(entry,sight))tiles.set(entry.tile.x + '/' + entry.tile.y, entry.tile);
     await Promise.all([...tiles.values()].map(tile => this.client.tile(tile, 'live', tileJSONUrl, { signal })));
   }
   // Keep resident meshes through an origin change. Only unfinished work uses obsolete coordinates.

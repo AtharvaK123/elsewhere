@@ -1,3 +1,4 @@
+import {Sight} from './visibility.js';
 import {Interior} from './interiors.js';
 import { Climate } from './climate.js';
 import { Layers } from './layers.js';
@@ -70,6 +71,7 @@ export class World {
     this.chunks = new ChunkManager({ client, root: this.root, materials: this.materials, addColliders: list => this.addColliders(list), removeColliders: list => this.removeColliders(list) });
     this.details = new DetailStreamer(client, data => this.chunks.refreshBounds(data.bounds));
     this.mapLabels = new MapLabels(document.querySelector('#scene-labels'),document.querySelector('#street-name'));
+    this.sight=new Sight();this.lastDirection=new THREE.Vector3();this.direction=new THREE.Vector3();
     this.layers=new Layers(this);
     this.climate=new Climate(this,state=>this.onClimate?.(state));
     this.chunks.onChunk=chunk=>{this.layers.adopt(chunk);if(chunk.refreshing&&this.place)this.reconcilePlayer();};
@@ -106,13 +108,16 @@ export class World {
     const landmarks = LANDMARKS.map(l => ({ ...l, at: project(l.lat, l.lon, origin) })).filter(l => Math.hypot(...l.at) < l.range);
     const clears = landmarks.map(({ at, clear }) => ({ at, clear }));
     const keep = preserve ? this.player.position.clone() : null, x = keep?.x ?? 0, z = keep?.z ?? 0, near = Math.min(this.renderDistance, 320);
+    const arrival=this.camera.clone();
+    if(!preserve){arrival.position.set(x,EYE,z);arrival.rotation.set(0,0,0);arrival.fov=this.fov;arrival.updateProjectionMatrix()}
+    const sight=new Sight().set(arrival,this.renderDistance);
     let prepared = false;
     if (source === 'live') {
       const here = unproject(x, z, origin);
       let surveyed = .04; onStage?.('Surveying streets, buildings, and missing footprints', surveyed);
       const creep = setInterval(() => onStage?.('Surveying streets, buildings, and missing footprints', surveyed = Math.min(.19, surveyed + .006)), 400);
       let details;
-      try { [details] = await Promise.all([this.details.prepare(here.lat, here.lon, { signal, timeout: 20000 }), this.chunks.prefetchTiles(origin, x, z, preserve ? near : this.renderDistance, { signal, tileJSONUrl })]); }
+      try { [details] = await Promise.all([this.details.prepare(here.lat, here.lon, { signal, timeout: 20000 }), this.chunks.prefetchTiles(origin, x, z, preserve ? near : this.renderDistance, { signal, tileJSONUrl, sight })]); }
       finally { clearInterval(creep); }
       prepared = !!details;
       if (details?.footprints) onStage?.(`Filling in ${details.footprints.toLocaleString()} surveyed building footprints`, .2);
@@ -120,10 +125,10 @@ export class World {
     signal?.throwIfAborted();
     const deadline = performance.now() + 9000;
     // A background refresh (preserve) happens while the player is already exploring: keep it light.
-    const results = await this.chunks.preload(origin, x, z, preserve ? near : this.renderDistance, { signal, source, tileJSONUrl, landmarks: clears, required: near, deadline, onProgress: (done, total) => { onProgress?.(done, total); onStage?.(`Building the neighborhood · ${done} of ${total} blocks`, .22 + .63 * done / total); } });
+    const results = await this.chunks.preload(origin, x, z, preserve ? near : this.renderDistance, { signal, source, tileJSONUrl, landmarks: clears, required: near, sight, deadline, onProgress: (done, total) => { onProgress?.(done, total); onStage?.(`Building the neighborhood · ${done} of ${total} blocks`, .22 + .63 * done / total); } });
     signal?.throwIfAborted();
     this.collisionGrid = new Map();
-    this.chunks.install(origin, results, { source, tileJSONUrl, landmarks: clears });
+    this.chunks.sight=sight;this.chunks.install(origin, results, { source, tileJSONUrl, landmarks: clears });
     if (!preserve) this.pedestrians.reset(); else this.pedestrians.nextSync = 0;
     if (!prepared) this.details.reset();
     this.mapLabels.clear();
@@ -319,13 +324,13 @@ export class World {
     mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
     for (let i = 0; i < count; i++) mesh.setColorAt(i, color.set(CAR_COLORS[i % CAR_COLORS.length]));
     this.scene.add(mesh);
-    return { mesh, cars: Array.from({ length: count }, () => ({ road: null })), object: new THREE.Object3D(), pool: [], total: 0, live: new Set(), refreshed: 0 };
+    return { mesh, tint:color,cars: Array.from({ length: count }, () => ({ road: null })), object: new THREE.Object3D(), pool: [], total: 0, live: new Set(), refreshed: 0 };
   }
   updateTraffic(dt) {
     const t = this.traffic, p = this.player.position, now = performance.now();
     if (now - t.refreshed > 1000) { t.refreshed = now; t.pool = this.chunks.carRoads.filter(r => Math.hypot(r.pts[0][0] - p.x, r.pts[0][1] - p.z) < 450); t.total = t.pool.reduce((sum, r) => sum + r.length, 0); t.live = new Set(t.pool); }
     const active = t.pool.length ? Math.min(t.cars.length, Math.floor(t.total / 90)) : 0;
-    t.mesh.count = active;
+    let visible=0;
     const pedestrians = [p, ...[...this.peers.values()].map(peer => peer.position)];
     for (let i = 0; i < active; i++) {
       const car = t.cars[i];
@@ -345,10 +350,13 @@ export class World {
       const k = (car.s - cumulative[car.segment]) / span, dx = (b[0] - a[0]) / span * car.dir, dz = (b[1] - a[1]) / span * car.dir;
       const lane = road.oneway ? 0 : road.width * .25 * (road.left ? -1 : 1);
       t.object.position.set(a[0] + (b[0] - a[0]) * k - dz * lane, road.y, a[1] + (b[1] - a[1]) * k + dx * lane);
-      t.object.rotation.set(0, Math.atan2(dx, dz), 0); t.object.updateMatrix(); t.mesh.setMatrixAt(i, t.object.matrix);
+      t.object.rotation.set(0, Math.atan2(dx, dz), 0); t.object.updateMatrix(); if(this.sight.object(t.object.position.x,road.y+.8,t.object.position.z,2.6)){
+        t.mesh.setMatrixAt(visible,t.object.matrix);
+        t.mesh.setColorAt(visible,t.tint.set(CAR_COLORS[i%CAR_COLORS.length]));visible++;
+      }
       car.position = { x: t.object.position.x, z: t.object.position.z }; car.heading = { x: dx, z: dz };
     }
-    t.mesh.instanceMatrix.needsUpdate = true;
+    t.mesh.count=visible;t.mesh.instanceColor.needsUpdate=true;t.mesh.instanceMatrix.needsUpdate = true;
   }
 
   nearestEntry(){
@@ -436,8 +444,7 @@ export class World {
       this.player.rotation.y = this.walkView === 'first' ? this.look.yaw : Math.atan2(this.camera.position.x - this.controls.target.x, this.camera.position.z - this.controls.target.z);
       if (time - this.lastStream > .25) { this.lastStream = time; this.chunks.update(p.x, p.z, this.velocity.x, this.velocity.z); if (Math.hypot(p.x, p.z) > REBASE) this.rebase(); if(this.provider==='openfreemap'){const here=unproject(p.x,p.z,this.place);void this.details.update(here.lat,here.lon);} }
       if (time - this.lastBroadcast > .12) { this.lastBroadcast = time; this.onMove?.({ ...unproject(p.x, p.z, this.place), y: p.y, heading: this.player.rotation.y, moving, flying: this.flying }); }
-      this.updateTraffic(reduced ? 0 : dt);
-      this.pedestrians.update(dt, this, reduced);
+
     }
     animateAvatar(this.player, time, moving && !this.flying); this.player.userData.ring.visible = false;
     for (const peer of this.peers.values()) { peer.position.lerp(peer.userData.target, Math.min(1, dt * 12)); const delta = Math.atan2(Math.sin(peer.userData.heading - peer.rotation.y), Math.cos(peer.userData.heading - peer.rotation.y)); peer.rotation.y += delta * Math.min(1, dt * 12); animateAvatar(peer, time, peer.userData.moving); }
@@ -447,6 +454,23 @@ export class World {
       this.look.update(this.player.position, bob, EYE);
     } else { this.controls.target.copy(this.player.position).add(new THREE.Vector3(0, 1.4, 0)); this.controls.update(); this.followCamera(); }
     this.sky.mesh.position.copy(this.camera.position); this.updateSun();
+    if(this.place){
+      this.chunks.cull(this.sight.set(this.camera,this.renderDistance));
+      this.camera.getWorldDirection(this.direction);
+      if(this.direction.dot(this.lastDirection)<.999||this.lastZoom!==this.camera.fov){
+        this.lastDirection.copy(this.direction);this.lastZoom=this.camera.fov;
+        this.layers.dirty=true;
+        this.chunks.update(this.player.position.x,this.player.position.z);
+      }
+      if(this.layers.mode==='finished'){
+        this.updateTraffic(reduced?0:dt);
+        this.pedestrians.update(dt,this,reduced);
+      }
+      for(const part of this.landmarkRoot.children){
+        if(!part.userData.box)part.userData.box=new THREE.Box3().setFromObject(part);
+        part.visible=this.sight.intersects(part.userData.box);
+      }
+    }
     if(this.place){this.climate.update(time,reduced);this.layers.update(time);
       if(time>(this.nextEntryCheck||0)){this.nextEntryCheck=time+.35;this.onEntry?.(this.nearestEntry())}
     }
@@ -455,7 +479,7 @@ export class World {
     const direction = this.camera.getWorldDirection(new THREE.Vector3()), bearing = Math.atan2(direction.x, -direction.z);
     const heading = (Math.round(bearing / (Math.PI / 4)) + 8) % 8;
     if (heading !== this.lastHeading) { this.lastHeading = heading; const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']; const compass = document.querySelector('.compass'); if (compass) { document.querySelector('#heading').textContent = names[heading]; const spans = compass.querySelectorAll('span'); [0, 2, 3, 5].forEach((index, i) => { if (spans[index]) spans[index].textContent = names[(heading + [-2, -1, 1, 2][i] + 8) % 8]; }); } }
-    for (const label of this.labels) { const p = label.position.clone(); if (label.follow) p.y += label.height || 2.1; p.project(this.camera); const visible = p.z > -1 && p.z < 1 && Math.abs(p.x) < .92 && Math.abs(p.y) < .85; label.el.hidden = !visible; if (visible) { label.el.style.left = ((p.x * .5 + .5) * this.container.clientWidth) + 'px'; label.el.style.top = ((-p.y * .5 + .5) * this.container.clientHeight) + 'px'; } }
+    for (const label of this.labels) { const p = label.position.clone(); if (label.follow) p.y += label.height || 2.1; p.project(this.camera); const visible = this.camera.position.distanceTo(label.position)<this.renderDistance && p.z > -1 && p.z < 1 && Math.abs(p.x) < .92 && Math.abs(p.y) < .85; label.el.hidden = !visible; if (visible) { label.el.style.left = ((p.x * .5 + .5) * this.container.clientWidth) + 'px'; label.el.style.top = ((-p.y * .5 + .5) * this.container.clientHeight) + 'px'; } }
   };
   eiffel(root, place) { const [x, z] = project(48.8584, 2.2945, place); const material = new THREE.MeshStandardMaterial({ color: 0x7d6e58, roughness: .8 }); const beam = (a, b, r) => { const dir = new THREE.Vector3().subVectors(b, a); const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r * .7, r, dir.length(), 4), material); mesh.position.copy(a).add(b).multiplyScalar(.5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()); mesh.castShadow = true; root.add(mesh); }; for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const a = new THREE.Vector3(x + sx * 58, 0, z + sz * 58), b = new THREE.Vector3(x + sx * 18, 120, z + sz * 18), c = new THREE.Vector3(x + sx * 7, 265, z + sz * 7); beam(a, b, 6); beam(b, c, 3.5); beam(c, new THREE.Vector3(x, 315, z), 2); for (let h = 20; h < 120; h += 20) { const t = h / 120; beam(new THREE.Vector3(x + sx * (58 - 40 * t), h, z + sz * (58 - 40 * t)), new THREE.Vector3(x - sx * (58 - 40 * (t + .16)), h + 20, z + sz * (58 - 40 * (t + .16))), 1.5); } } [60, 120, 270].forEach((h, i) => { const size = [85, 43, 17][i], platform = new THREE.Mesh(new THREE.BoxGeometry(size, 4, size), material); platform.position.set(x, h, z); root.add(platform); }); beam(new THREE.Vector3(x, 310, z), new THREE.Vector3(x, 330, z), 1.2); }
   brooklynBridge(root, place) { const start = project(40.7106, -74.0017, place), end = project(40.7004, -73.9891, place); const length = Math.hypot(end[0] - start[0], end[1] - start[1]); const group = new THREE.Group(); group.position.set(start[0], 0, start[1]); group.rotation.y = Math.atan2(end[0] - start[0], end[1] - start[1]); const stone = new THREE.MeshStandardMaterial({ color: 0xb59c80, roughness: 1 }), steel = new THREE.MeshStandardMaterial({ color: 0x6f7c78, roughness: .8 }); const box = (x, y, z, w, h, d, mat = stone) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); }; box(0, 24, length / 2, 25, 4, length, steel); for (const t of [.3, .7]) { for (const x of [-11, 11]) box(x, 43, length * t, 8, 86, 13); box(0, 78, length * t, 31, 9, 13); box(0, 49, length * t, 31, 6, 13); } for (const x of [-12, 12]) { const points = []; for (let i = 0; i <= 80; i++) { const t = i / 80; let y; if (t < .3) y = 27 + 54 * (t / .3); else if (t > .7) y = 81 - 54 * ((t - .7) / .3); else y = 35 + 46 * Math.pow((t - .5) / .2, 2); points.push(new THREE.Vector3(x, y, length * t)); if (i % 3 === 0 && t > .04 && t < .96) box(x, (24 + y) / 2, length * t, .6, y - 24, .6, steel); } const curve = new THREE.CatmullRomCurve3(points); const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 80, 1, 4, false), steel); group.add(cable); } root.add(group); }

@@ -95,7 +95,7 @@ export class Climate {
   fog(){
     const w=this.world,f=this.weather?.fog||0;
     w.scene.fog.near=w.renderDistance*.65*(1-f)**2;
-    w.scene.fog.far=w.renderDistance*1.3*(1-f);
+    w.scene.fog.far=w.renderDistance*(1-f);
   }
   update(time,reduced){
     if(!this.place)return;
