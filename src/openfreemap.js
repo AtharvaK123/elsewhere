@@ -45,7 +45,7 @@ export function clipLineToBounds(points, bounds) {
 }
 
 // Street furniture and storefront points worth drawing at their real positions.
-const POI_CLASSES = new Set(['waste_basket', 'bollard', 'bicycle_parking', 'bus', 'post', 'drinking_water', 'bench', 'entrance', 'shelter', 'recycling', 'art_gallery', 'restaurant', 'cafe', 'fast_food', 'bar', 'ice_cream', 'fuel', 'telephone', 'toilets', 'fountain', 'playground', 'parking', 'information', 'shop', 'pub', 'bakery', 'supermarket', 'convenience', 'grocery', 'clothes', 'shoes', 'books', 'florist', 'hairdresser', 'beauty', 'pharmacy', 'optician', 'bicycle', 'butcher', 'greengrocer', 'deli', 'gift', 'jewelry', 'electronics', 'department_store']);
+const POI_CLASSES = new Set(['office','bank','library','waste_basket', 'bollard', 'bicycle_parking', 'bus', 'post', 'drinking_water', 'bench', 'entrance', 'shelter', 'recycling', 'art_gallery', 'restaurant', 'cafe', 'fast_food', 'bar', 'ice_cream', 'fuel', 'telephone', 'toilets', 'fountain', 'playground', 'parking', 'information', 'shop', 'pub', 'bakery', 'supermarket', 'convenience', 'grocery', 'clothes', 'shoes', 'books', 'florist', 'hairdresser', 'beauty', 'pharmacy', 'optician', 'bicycle', 'butcher', 'greengrocer', 'deli', 'gift', 'jewelry', 'electronics', 'department_store']);
 export const ATTRACTIONS = new Set(['attraction', 'viewpoint', 'museum', 'monument', 'memorial', 'castle', 'historic', 'archaeological_site', 'cinema', 'theatre', 'theater', 'stadium', 'sports_centre', 'zoo', 'theme_park', 'park', 'art_gallery', 'library', 'college', 'university', 'place_of_worship', 'parking']);
 const mapName = p => typeof (p.name || p['name:en'] || p.name_en || p.ref) === 'string' ? String(p.name || p['name:en'] || p.name_en || p.ref).slice(0,120) : '';
 // Land use / land cover classes become ground areas with their own colors and details.
@@ -86,7 +86,7 @@ export function featureTags(layer, properties) {
   }
   if (layer === 'poi') {
     const poi=properties.class,subclass=properties.subclass,name=mapName(properties);
-    if (!POI_CLASSES.has(poi) && !(name && (ATTRACTIONS.has(poi) || ATTRACTIONS.has(subclass)))) return null;
+    if (!POI_CLASSES.has(poi) && !POI_CLASSES.has(subclass) && !(name && (ATTRACTIONS.has(poi) || ATTRACTIONS.has(subclass)))) return null;
     return {poi,...(subclass?{subclass}:{}),...(name?{name}:{}),...(properties.level!=null?{level:String(properties.level)}:{}),...(name&&(ATTRACTIONS.has(poi)||ATTRACTIONS.has(subclass))?{labelType:'attraction',rank:Number(properties.rank)||20}: {})};
   }
   return null;
@@ -192,6 +192,7 @@ export async function loadTile(tile, { signal, tileJSONUrl = OPENFREEMAP_TILEJSO
 // Normalizes OSM-style snapshot features (Overpass JSON) to the tile feature tags.
 export function snapshotTags(tags = {}) {
   if (tags.building||tags['building:part']) return { ...tags,building:tags.building||tags['building:part'], ...(tags['building:colour']?{colour:tags['building:colour']}:{}), min_height:tags.min_height||(parseFloat(tags['building:min_level'])*3.4||0).toString() };
+  if(tags.amenity==='fuel')return {...tags,poi:'fuel'};
   if (tags.highway) { const t = featureTags('transportation', { class: ({ residential: 'minor', unclassified: 'minor', living_street: 'minor', footway: 'path', path: 'path', pedestrian: 'path', cycleway: 'path', steps: 'path' })[tags.highway] || tags.highway, subclass: tags.highway, ...(tags.bridge === 'yes' ? { brunnel: 'bridge' } : {}) }); return t; }
   if (tags.natural === 'water' || tags.waterway === 'riverbank') return { natural: 'water' };
   if (tags.leisure === 'park') return { area: 'park' };
@@ -206,7 +207,17 @@ export function chunkSnapshot(elements, zoom = 14) {
   const toGeo = ring => ring.map(([x, y]) => ({ lon: x / size * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / size))) * 180 / Math.PI }));
   const tileList = key => { if (!tiles.has(key)) tiles.set(key, []); return tiles.get(key); };
   for (const element of elements) {
-    const tags = snapshotTags(element.tags); if (!tags || !element.geometry?.length) continue;
+    const tags = snapshotTags(element.tags); if(!tags)continue;
+    if(tags.poi==='fuel'){
+      const p=element.geometry?.[0]||element;
+      if(Number.isFinite(p.lat)&&Number.isFinite(p.lon)){
+        const [x,y]=toPixel(p),tx=Math.floor(x/extent),ty=Math.floor(y/extent);
+        const chunk=Math.floor((x/extent-tx)*8)+Math.floor((y/extent-ty)*8)*8;
+        tileList(tx+'/'+ty).push({id:element.id||0,tags,kind:2,chunk,geometry:[{lat:p.lat,lon:p.lon}]});
+      }
+      continue;
+    }
+    if (!element.geometry?.length) continue;
     const outer = element.geometry.map(toPixel), holes = (element.holes || []).map(ring => ring.map(toPixel));
     const closed = outer.length > 3 && outer[0][0] === outer.at(-1)[0] && outer[0][1] === outer.at(-1)[1];
     const [minX, minY, maxX, maxY] = boundsOf([outer]);

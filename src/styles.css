@@ -40,3 +40,48 @@
 .account-link{margin-top:10px}
 #account-error:empty{display:none}
 #account-error{color:#ffc9b8}
+
+/* Destination conditions and building visits */
+.sky-chip,#spaces-button,#visit-hud{border-radius:22px;font-size:11px;color:#fff;font-weight:600;background:#172f30cb;gap:8px}
+.sky-chip{display:flex;align-items:center;margin:8px 0 0;padding:9px 13px;min-height:35px}
+.sky-chip svg,#spaces-button svg{width:16px;height:16px;color:var(--accent)}
+.sky-chip svg:last-child{width:12px;color:white}
+.sky-chip:hover,#spaces-button:hover{background:#123432}
+#spaces-button{display:flex;align-items:center;left:32px;top:266px;padding:9px 13px}
+#spaces-button kbd,#visit-hud kbd{font:inherit;font-size:10px;border-radius:4px;border:1px solid #ffffff55;min-width:18px;padding:1px 4px}
+#visit-hud{left:28px;top:26px;display:flex;align-items:center;padding:10px 11px 10px 18px;gap:24px;max-width:calc(100vw - 48px)}
+#visit-hud div{min-width:0}
+#visit-hud span{display:block;font-size:9px;letter-spacing:1.4px;color:var(--accent)}
+#visit-hud strong{display:block;font-size:14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:3px}
+#exit-room{background:var(--accent);border-radius:24px;color:#163630;font-weight:700;padding:10px 16px;gap:8px;flex-shrink:0}
+#exit-room kbd{border-color:#17333044}
+.indoors .hud:not(#visit-hud):not(#mobile-movement),.indoors #scene-labels,.indoors .map-label,.indoors .attribution,.indoors #scene-labels~.label,.indoors .mobile-flight{display:none!important}
+.indoors .mobile-movement{bottom:32px}
+.option-row{display:grid;grid-template-columns:repeat(3,1fr);padding:4px;background:#10212177;border-radius:20px;gap:3px;margin:14px 0 8px}
+.option-row button{justify-content:center;font-size:12px;padding:10px 0;border-radius:18px}
+.option-row button[aria-pressed=true]{background:#ddf5c8;color:#203331;font-weight:700}
+.visit-list{display:grid;gap:7px;margin-top:14px}
+.visit-list button{display:flex;justify-content:space-between;text-align:left;background:#112f2d88;padding:12px 16px;border:1px solid #ffffff23;border-radius:15px;overflow:hidden;gap:12px}
+.visit-list button:hover,.option-row button:not([aria-pressed=true]):hover{background:#ffffff1e}
+.visit-list span{display:grid;gap:3px;min-width:0}
+.visit-list small{color:#cee1d6;font-size:11px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.visit-list svg{width:17px;height:17px;flex-shrink:0;color:var(--accent)}
+.explain,.credit-links{font-size:12px;color:#d3dfd7;line-height:1.6;margin:12px 0 19px}
+.credit-links{font-size:11px;color:var(--accent);margin-bottom:0}
+.credit-links a{text-decoration:underline}
+@media(max-width:720px){
+ #spaces-button{top:222px;left:18px;font-size:10px;padding:9px 13px}
+ .sky-chip{font-size:10px;margin-top:7px;padding:7px 10px;min-height:29px}
+ #spaces-button kbd,#exit-room kbd{display:none}
+ #visit-hud{top:16px;left:16px;max-width:calc(100vw - 32px)}
+ .attribution{flex-wrap:wrap;font-size:7px;max-width:98vw}
+}
+@media(max-height:620px) and (min-width:721px){#spaces-button{top:244px}}
+@media(max-height:530px){
+ .world:not(.indoors) .location-hud{top:13px;left:14px}
+ .world:not(.indoors) .game-header,.location-chip,.data-chip,.world-coordinate,.control-hint,.compass{display:none}
+ .world:not(.indoors) #spaces-button{top:65px;left:14px}
+ .world-tools{top:14px;right:14px;gap:1px}
+ .mobile-movement{bottom:78px}
+}
+

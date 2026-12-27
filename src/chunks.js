@@ -120,8 +120,8 @@ export class ChunkManager {
   adopt(chunk, data) {
     const group = new THREE.Group(); group.name = 'chunk ' + chunk.key;
     const add = (arrays, material, { cast = false, receive = true } = {}) => { const geometry = geometryFromArrays(arrays); if (!geometry) return null; const mesh = new THREE.Mesh(geometry, material); mesh.castShadow = cast; mesh.receiveShadow = receive; group.add(mesh); return mesh; };
-    add(data.ground, this.materials.ground || this.materials.solid);
-    add(data.solid, this.materials.solid, { cast: true });
+    chunk.paving=add(data.ground, this.materials.ground || this.materials.solid);
+    chunk.shell=add(data.solid, this.materials.solid, { cast: true });
     chunk.detail = add(data.detail, this.materials.solid, { cast: true });
     add(data.water, this.materials.water);
     chunk.grass=makeGrass(data.grass,this.materials);if(chunk.grass)group.add(chunk.grass);chunk.nature=data.nature||{};
@@ -131,7 +131,7 @@ export class ChunkManager {
       data.glow.forEach(([x, z], i) => pools.setMatrixAt(i, m.makeTranslation(x, .16, z)));
       pools.computeBoundingSphere(); pools.renderOrder = 9; group.add(pools); chunk.pools = pools;
     }
-    Object.assign(chunk, { state: 'ready', group, colliders: data.colliders, carRoads: data.carRoads, pedestrianRoutes: data.pedestrianRoutes || [], storefronts: data.shopSigns || [], mapLabels:data.mapLabels||[], structures:data.structures||{}, buildingCount: data.buildingCount, urban: data.urban, controller: null });
+    Object.assign(chunk, { state: 'ready', group, masses:data.masses||[],venues:data.venues||[],stones:data.stones||[],colliders: data.colliders, carRoads: data.carRoads, pedestrianRoutes: data.pedestrianRoutes || [], storefronts: data.shopSigns || [], mapLabels:data.mapLabels||[], structures:data.structures||{}, buildingCount: data.buildingCount, urban: data.urban, controller: null });
     // Retention uses the actual geometry extent too, including large buildings and bridges.
     const actual = new THREE.Box3().setFromObject(group);
     if (!actual.isEmpty()) chunk.bounds = { minX: Math.min(chunk.bounds.minX, actual.min.x), maxX: Math.max(chunk.bounds.maxX, actual.max.x), minZ: Math.min(chunk.bounds.minZ, actual.min.z), maxZ: Math.max(chunk.bounds.maxZ, actual.max.z) };
@@ -186,6 +186,9 @@ export class ChunkManager {
         road.length = 0; road.cumulative = [0];
         for (let i = 0; i < road.pts.length; i++) { const p = road.pts[i]; p[0] = p[0] * scaleX + dx; p[1] += dz; if (i) { road.length += Math.hypot(p[0] - road.pts[i - 1][0], p[1] - road.pts[i - 1][1]); road.cumulative.push(road.length); } }
       }
+      for(const v of chunk.venues){v.x=v.x*scaleX+dx;v.z+=dz;}
+      for(const m of chunk.masses){m[0]=m[0]*scaleX+dx;m[1]+=dz;}
+      for(const s of chunk.stones){s[0]=s[0]*scaleX+dx;s[2]+=dz;}
       for(const label of chunk.mapLabels||[])for(const p of label.points){p[0]=p[0]*scaleX+dx;p[1]+=dz;}
       for(const route of chunk.pedestrianRoutes||[]){for(const p of route.pts){p[0]=p[0]*scaleX+dx;p[1]+=dz;}measureRoute(route);}
       for(const shop of chunk.storefronts||[]){shop.x=shop.x*scaleX+dx;shop.z+=dz;}

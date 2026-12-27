@@ -1,4 +1,5 @@
-import { createIcons, Compass, Globe2, Bookmark, UsersRound, CircleHelp, SlidersHorizontal, UserRoundPlus, Sparkles, Search, Orbit, ArrowUpRight, Shuffle, MapPin, Sun, Moon, VolumeX, Volume2, Maximize, Minimize, Footprints, ArrowRight, Mouse, MoveVertical, Keyboard, Plus, Minus, Navigation, X, Check, Link, Send, Plug, RefreshCw, Plane, PlaneLanding, Lock, LogIn, LogOut, Mail } from 'lucide';
+import {names} from './interiors.js';
+import { CloudSun, DoorOpen, ChevronDown, createIcons, Compass, Globe2, Bookmark, UsersRound, CircleHelp, SlidersHorizontal, UserRoundPlus, Sparkles, Search, Orbit, ArrowUpRight, Shuffle, MapPin, Sun, Moon, VolumeX, Volume2, Maximize, Minimize, Footprints, ArrowRight, Mouse, MoveVertical, Keyboard, Plus, Minus, Navigation, X, Check, Link, Send, Plug, RefreshCw, Plane, PlaneLanding, Lock, LogIn, LogOut, Mail } from 'lucide';
 import { normalizeAppearance, previewAvatar } from './avatar.js';
 import { project, unproject } from './geo.js';
 import { World } from './world.js';
@@ -7,7 +8,7 @@ import { DEFAULT_RENDER_DISTANCE } from './chunks.js';
 import { Party } from './party.js';
 import { DESTINATIONS, parseCoordinates } from './geo.js';
 import { TileClient, OPENFREEMAP_TILEJSON } from './map-client.js';
-const icons={Compass,Globe2,Bookmark,UsersRound,CircleHelp,SlidersHorizontal,UserRoundPlus,Sparkles,Search,Orbit,ArrowUpRight,Shuffle,MapPin,Sun,Moon,VolumeX,Volume2,Maximize,Minimize,Footprints,ArrowRight,Mouse,MoveVertical,Keyboard,Plus,Minus,Navigation,X,Check,Link,Send,Plug,RefreshCw,Plane,PlaneLanding,Lock,LogIn,LogOut,Mail};
+const icons={CloudSun,DoorOpen,ChevronDown,Compass,Globe2,Bookmark,UsersRound,CircleHelp,SlidersHorizontal,UserRoundPlus,Sparkles,Search,Orbit,ArrowUpRight,Shuffle,MapPin,Sun,Moon,VolumeX,Volume2,Maximize,Minimize,Footprints,ArrowRight,Mouse,MoveVertical,Keyboard,Plus,Minus,Navigation,X,Check,Link,Send,Plug,RefreshCw,Plane,PlaneLanding,Lock,LogIn,LogOut,Mail};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const drawIcons=()=>createIcons({icons,attrs:{'stroke-width':1.7}});
 const escapeHTML=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,6 +27,7 @@ function renderCards(){const list=view==='saved'?saved:DESTINATIONS.slice(0,show
 function toggleSave(place){const index=saved.findIndex(p=>p.id===place.id);if(index<0){saved.push({...place});toast(`${place.name} saved to your places.`);}else{saved.splice(index,1);toast(`${place.name} removed from saved places.`);}save('saved',saved);renderCards();updateSave();}
 function updateSave(){const isSaved=saved.some(p=>p.id===current.id);$('#save-place').classList.toggle('saved',isSaved);$('#save-place').setAttribute('aria-label',isSaved?'Unsave this place':'Save this place');}
 function setView(next){
+  if(next!=='explore'&&world?.room)leaveRoom();
   view=next;showAll=false;
   const open=next!=='explore';$('#travel-panel').hidden=!open;
   $('#panel-title').textContent=next==='saved'?'Your places.':'Where to?';
@@ -68,6 +70,7 @@ async function enter(place,{signal,onProgress,onStage}={}){
   }
 }
 async function travel(place,{initial=false,announce=true}={}){
+  if(world?.room)leaveRoom();
   if(busy)return;
   if(!canVisit(place)){pendingTrip=place;openAccount(`Create a free account to visit ${place.name}. Guests can tour New York, Tokyo, Paris, and Santorini.`);return;}refreshController?.abort();refreshing=false;setView('explore');busy=true;tripController=new AbortController();const signal=tripController.signal;$('#search-results').hidden=true;$('#go-button').disabled=true;
   const mode=$('#travel-mode').value;const overlay=$('#travel-overlay');overlay.className=`travel-overlay ${mode}`;
@@ -121,6 +124,58 @@ function updateMovement(){
 function updateElevation(){if(world?.place)$('#elevation').textContent=`${world.walkView==='first'?'FIRST':'THIRD'} PERSON · ${world.flying?'FLYING':world.grounded?'ON FOOT':'IN THE AIR'} · ${Math.round(world.player.position.y)} M`;}
 function toggleFlying(){if(!world?.place)return;world.setFlying(!world.flying);updateMovement();}
 function openModal(title,body){avatarPreview?.dispose();avatarPreview=null;world?.releaseInput();$('#modal-content').innerHTML=`<div class="modal-heading"><h2>${title}</h2><button id="close-modal" aria-label="Close dialog"><i data-lucide="x"></i></button></div>${body}`;drawIcons();if(!$('#modal').open)$('#modal').showModal();$('#close-modal').onclick=()=>$('#modal').close();}
+function showSky(){
+  if(!world?.place||busy)return;
+  setView('explore');
+  const s=world.climate.summary;
+  openModal('Sky & lighting',`<p class="modal-description">${escapeHTML(current.name)} · ${s.time} · ${escapeHTML(s.weather)}</p>
+    <div class="option-row" id="light-choice"><button data-light="auto">Local time</button><button data-light="day">Day</button><button data-light="night">Night</button></div>
+    <p class="explain">Local time follows the sun at your destination. Weather updates every 15 minutes.</p>
+    <h3>City layers</h3>
+    <div class="option-row" id="layer-choice"><button data-stage="blocks">Blocks</button><button data-stage="model">Model</button><button data-stage="finished">Finished</button></div>
+    <p class="explain">Inspect street blocks, modeled footprints and the finished scene. Walking uses the original footprints in every view.</p>
+    <div class="credit-links"><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather by Open-Meteo ↗</a> · <a href="https://polyhaven.com/" target="_blank" rel="noreferrer">Poly Haven scans ↗</a></div>`);
+  for(const b of $$('[data-light]')){
+    b.setAttribute('aria-pressed',String(b.dataset.light===s.mode));
+    b.onclick=()=>{world.climate.set(b.dataset.light);$('#modal').close()};
+  }
+  for(const b of $$('[data-stage]')){
+    b.setAttribute('aria-pressed',String(b.dataset.stage===world.layers.mode));
+    b.onclick=()=>{world.layers.set(b.dataset.stage);$('#modal').close()};
+  }
+}
+function enterRoom(v){
+  $('#modal').close();setView('explore');
+  world.enter(v);$('#room-name').textContent=names[v.type]+(v.name?' · '+v.name:'');
+  $('#world').classList.add('indoors');$('#visit-hud').hidden=false;
+}
+function leaveRoom(){
+  world.leave();$('#world').classList.remove('indoors');$('#visit-hud').hidden=true;
+  updateMovement();$('#world').focus({preventScroll:true});
+}
+function openSpaces(shortcut=false){
+  if(!world?.place||busy)return;
+  const nearest=world.nearestEntry();
+  if(shortcut&&nearest)return enterRoom(nearest);
+  const places=world.venues();
+  setView('explore');
+  const options=[];
+  for(const type of Object.keys(names)){
+    const local=places.find(v=>v.type===type&&!v.inferred)||places.find(v=>v.type===type);
+    if(local)options.push(local);
+    else if(type==='fuel'||type==='office')options.push({type,example:true,seed:43});
+  }
+  if(places[0]&&!options.includes(places[0]))options.unshift(places[0]);
+  openModal('Step inside',`<p class="modal-description">Walk through imagined spaces based on the local map. These layouts are fictional. Press E by a building to enter or exit.</p>
+    <div class="visit-list">${options.map((v,i)=>`<button data-room="${i}" data-kind="${v.type}"><span><strong>${names[v.type]}</strong><small>${v.example?'Example · No mapped location nearby':escapeHTML(v.name|| (v.inferred?'Estimated use':'Mapped use'))+' · '+Math.round(v.distance)+' m'+(v.name&&v.inferred?' · Estimated use':'')}</small></span><i data-lucide="arrow-right"></i></button>`).join('')}</div>
+    <p class="explain">Walk with WASD or the touch controls. Drag to look around. Exit returns you to the same spot outside.</p>`);
+  for(const button of $$('[data-room]'))button.onclick=()=>enterRoom(options[Number(button.dataset.room)]);
+}
+$('#spaces-button').onclick=()=>openSpaces();
+$('#exit-room').onclick=leaveRoom;
+$('#sky-button').onclick=showSky;
+
+
 function openHelp(){openModal('Make yourself at home.',`<p class="modal-description">A whole world, at your own pace. Search a city, landmark, address, or coordinates, choose your travel style, and jump in.</p><div class="controls-list"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Walk at a real 5 km/h</span><span class="keys"><kbd>Shift</kbd></span><span>Run (about 14 km/h), or fly faster</span><span class="keys"><kbd>Space</kbd></span><span>Jump; while flying, rise</span><span class="keys"><kbd>Space</kbd><kbd>Space</kbd></span><span>Double tap to fly or land (also <kbd>F</kbd>)</span><span class="keys"><kbd>C</kbd></span><span>Fly down</span><span class="keys"><kbd>Click</kbd></span><span>Mouse look (Esc releases)</span><span class="keys"><kbd>V</kbd></span><span>First / third person</span><span class="keys"><kbd>+</kbd><kbd>-</kbd></span><span>Zoom the view</span><span class="keys"><kbd>T</kbd><kbd>/</kbd></span><span>Open destination search</span></div><div class="info-box">One world unit is one metre. Mapped footprints and available heights keep their scale; missing heights and street details are estimated. Streets, buildings, parks, and street furniture come from OpenFreeMap; facade windows, flowers, yards, and cars are generated details. The world is built around you out to your view distance (Settings) and keeps loading as you walk or fly.</div><button class="button primary full-width" id="got-it">Let’s explore<i data-lucide="arrow-right"></i></button>`);$('#got-it').onclick=()=>$('#modal').close();}
 function openProfile(){
   openModal('Your explorer.',`<div class="avatar-preview" id="avatar-preview"></div><p class="avatar-caption">Your look, wherever you go.</p><form id="profile-form"><label class="modal-field"><span>Explorer name</span><input id="explorer-name" value="${escapeHTML(profile.name)}" required maxlength="24"></label><div class="appearance-colors">${['skin','shirt','pants','hair'].map(key=>'<label><input type="color" id="avatar-'+key+'" value="'+profile.appearance[key]+'"><span>'+key+'</span></label>').join('')}</div><div class="appearance-options"><label class="modal-field"><span>Headwear</span><select id="avatar-hat"><option value="cap">Cap</option><option value="beanie">Beanie</option><option value="none">No hat</option></select></label><label class="backpack-toggle"><input type="checkbox" id="avatar-backpack" ${profile.appearance.backpack?'checked':''}>Backpack</label></div><p id="cloud-status" class="modal-description">${escapeHTML(cloudDescription())}</p><button class="button primary full-width" type="submit">Save explorer<i data-lucide="check"></i></button></form><button class="button full-width account-link" id="account-link" type="button"><i data-lucide="${party.account?'log-out':'log-in'}"></i>${party.account?'Account and sign out':'Sign in or create an account'}</button>`);
@@ -197,7 +252,7 @@ $('#explore-button').onclick=toggleFlying;
 $('#data-chip').onclick=()=>{if(!busy&&!refreshing)refreshLiveMap();};
 $('#reset-view').onclick=()=>{world?.faceNorth();toast('Facing north.');};
 $('#zoom-in').onclick=()=>world?.zoom(.8);$('#zoom-out').onclick=()=>world?.zoom(1.25);
-$('#day-button').onclick=()=>{night=!night;world?.setNight(night);$('#world').classList.toggle('night',night);setIcon($('#day-button'),night?'moon':'sun');$('#day-button').setAttribute('aria-label',night?'Switch to day':'Switch to night');};
+$('#day-button').onclick=()=>world?.setNight(!night);
 $('#sound-button').onclick=toggleSound;
 $('#fullscreen-button').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if($('#world').requestFullscreen)await document.documentElement.requestFullscreen();else toast('Fullscreen is not supported in this browser.');}catch{toast('Fullscreen is unavailable in this view.');}};
 document.addEventListener('fullscreenchange',()=>setIcon($('#fullscreen-button'),document.fullscreenElement?'minimize':'maximize'));
@@ -208,7 +263,13 @@ $('#retry-scene').onclick=()=>{if(!world||world.contextLost)location.reload();el
 // Space: jump on foot, rise while flying; a quick double tap starts or stops flying.
 let lastSpace=0;
 const MOVE_KEYS=['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright','shift','c','control'];
-window.addEventListener('keydown',e=>{if(e.key==='Escape'){tripController?.abort();setView('explore');}if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)||$('#modal').open||busy)return;const key=e.key.toLowerCase();
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!world?.room){tripController?.abort();setView('explore');}if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)||$('#modal').open||busy)return;const key=e.key.toLowerCase();
+  if(world?.room){
+    if((key==='e'||key==='escape')&&!e.repeat){leaveRoom();return}
+    if(MOVE_KEYS.includes(key)){e.preventDefault();world.keys.add(key)}
+    return;
+  }
+  if(key==='e'&&view==='explore'&&world?.place&&!e.repeat){openSpaces(true);return}
   if(key==='v'){world?.togglePerspective();updateMovement();return;}
   if(key==='f'&&world?.place){e.preventDefault();toggleFlying();return;}
   if(key==='/'||key==='t'){e.preventDefault();setView(view==='explore'?'discover':'explore');if(view==='discover')$('#destination').focus();return;}
@@ -238,10 +299,24 @@ async function init(){
   if(!hasSnapshot(first)){await settingsPromiseFor();await party.configure(config,profile);if(!party.account){pendingTrip=first;first=current=DESTINATIONS[0];setTimeout(()=>toast(`Sign in or create a free account to visit ${pendingTrip?.name||'that place'}.`),1500);}}
   world=new World($('#scene'),{client,onMove:position=>{guestBoundary();party.update({position:{lat:position.lat,lon:position.lon,y:position.y},heading:position.heading,moving:position.moving,flying:position.flying,placeId:current.id});$('#coordinates').textContent=coordinates(position);updateElevation();}});
   world.onLand=updateMovement;
+  world.onEntry=v=>{
+    const span=$('#spaces-button span'),label=v?'Enter '+names[v.type].toLowerCase():'Interiors';
+    if(span.textContent!==label)span.textContent=label;
+    $('#spaces-button').setAttribute('aria-label',v?label:'Explore interiors');
+    $('#spaces-button').onclick=()=>openSpaces(!!v);
+  };
+  world.onClimate=state=>{
+    night=state.night;
+    $('#world').classList.toggle('night',night);
+    const btn=$('#day-button');
+    setIcon(btn,night?'moon':'sun');
+    btn.setAttribute('aria-label',night?'Switch to day':'Switch to night');
+    if($('#sky-status'))$('#sky-status').textContent=state.time+'  ·  '+state.weather;
+  };
   let streamToast=0;world.chunks.onError=()=>{if(Date.now()-streamToast>20000){streamToast=Date.now();toast('Some nearby streets could not load yet. We will retry while you explore.');}};
   setInterval(()=>{updateDataStatus();if($('#stream-status'))$('#stream-status').hidden=!world.chunks.loading;},1000);
   world.setAppearance(profile.appearance);
-  window.__elsewhere={getState:()=>({placeId:current.id,provider:world.provider,detailStatus:world.details.status,streetLife:world.pedestrians.state,shopfronts:[...world.chunks.chunks.values()].flatMap(c=>c.storefronts||[]).map(s=>({name:s.name,x:s.x,z:s.z,nx:s.nx,nz:s.nz,width:s.width})),visibleLabels:world.mapLabels.visible,structures:[...world.chunks.chunks.values()].reduce((sum,c)=>{for(const [k,v]of Object.entries(c.structures||{}))sum[k]=(sum[k]||0)+v;return sum;},{}),walking:world.walking,flying:world.flying,grounded:world.grounded,position:{...world.player.position},buildingCount:world.buildingCount||0,chunks:world.chunks.loaded,loadingChunks:world.chunks.loading,renderDistance:world.renderDistance,room,peers:party.peers.size,partyStatus,busy,refreshing,night,view,walkView:world.walkView,heading:world.look.yaw,pitch:world.look.pitch,nearby:world.nearbyCount,streaming:world.chunks.loading>0,origin:{lat:world.place?.lat,lon:world.place?.lon},profile,cloudStatus,renderStats:{...world.renderer.info.render},residentChunks:[...world.chunks.chunks.values()].filter(c=>c.state==='ready').map(c=>({key:c.key,uuid:c.group.uuid,detailVisible:c.detail?.visible??true,bounds:c.bounds}))}),turn:radians=>{world.look.yaw+=radians;},look:(yaw,pitch)=>{world.look.yaw=yaw;world.look.pitch=pitch;},nudge:(x,z,y=0)=>{world.player.position.x+=x;world.player.position.z+=z;world.player.position.y+=y;}};
+  window.__elsewhere={getState:()=>({atmosphere:world.climate.summary,stage:world.layers.mode,roomType:world.room?.type,places:[...world.chunks.chunks.values()].reduce((n,c)=>n+(c.venues?.length||0),0),placeId:current.id,provider:world.provider,detailStatus:world.details.status,streetLife:world.pedestrians.state,shopfronts:[...world.chunks.chunks.values()].flatMap(c=>c.storefronts||[]).map(s=>({name:s.name,x:s.x,z:s.z,nx:s.nx,nz:s.nz,width:s.width})),visibleLabels:world.mapLabels.visible,structures:[...world.chunks.chunks.values()].reduce((sum,c)=>{for(const [k,v]of Object.entries(c.structures||{}))sum[k]=(sum[k]||0)+v;return sum;},{}),walking:world.walking,flying:world.flying,grounded:world.grounded,position:{...world.player.position},buildingCount:world.buildingCount||0,chunks:world.chunks.loaded,loadingChunks:world.chunks.loading,renderDistance:world.renderDistance,room,peers:party.peers.size,partyStatus,busy,refreshing,night,view,walkView:world.walkView,heading:world.look.yaw,pitch:world.look.pitch,nearby:world.nearbyCount,streaming:world.chunks.loading>0,origin:{lat:world.place?.lat,lon:world.place?.lon},profile,cloudStatus,renderStats:{...world.renderer.info.render},residentChunks:[...world.chunks.chunks.values()].filter(c=>c.state==='ready').map(c=>({key:c.key,uuid:c.group.uuid,detailVisible:c.detail?.visible??true,bounds:c.bounds}))}),turn:radians=>{world.look.yaw+=radians;},look:(yaw,pitch)=>{world.look.yaw=yaw;world.look.pitch=pitch;},nudge:(x,z,y=0)=>{world.player.position.x+=x;world.player.position.z+=z;world.player.position.y+=y;}};
   $('#loading-detail').textContent='Opening your starting world...';
   // The four featured places start instantly from bundled snapshots, then upgrade to live tiles.
   let started=false;

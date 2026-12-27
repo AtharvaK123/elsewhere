@@ -343,12 +343,58 @@ export function playground(b, x, z, yaw, random) {
 // --- Cars ---------------------------------------------------------------------------------
 export const CAR_COLORS = [0xf3f3ef, 0x202325, 0xb3b7ba, 0x6a7176, 0xa82f2f, 0x2f5684, 0xe6dfcc, 0x3e6a52, 0x7a4a8c, 0xd9862f];
 // A 4.5 m sedan. With white body color it can be tinted per instance (moving traffic).
-export function car(b, matrix, body, random) {
-  part(b, 'box', at(matrix, 0, .62, 0, 1.82, .62, 4.5), body);
-  part(b, 'box', at(matrix, 0, 1.18, -.2, 1.6, .55, 2.3), body);
-  part(b, 'box', at(matrix, 0, 1.18, -.2, 1.64, .44, 2.1), 0x6f8fa3, STYLE.GLASS);
-  for (const sx of [-.82, .82]) for (const sz of [-1.45, 1.45]) part(b, 'cyl6', at(matrix, sx, .33, sz, .66, .24, .66, 0, 0, Math.PI / 2), 0x1d1f20);
-  for (const sx of [-.6, .6]) { part(b, 'box', at(matrix, sx, .72, 2.25, .38, .14, .03), 0xfff4d6, STYLE.LAMP); part(b, 'box', at(matrix, sx, .78, -2.25, .36, .12, .03), 0xc4302b, STYLE.LAMP); }
+export function pump(b,x,z,yaw) {
+  const m=base(x,0,z,yaw);
+  part(b,'box',at(m,0,.14,0,1.65,.22,.88),0x96948c);
+  part(b,'box',at(m,0,.96,0,1,1.6,.52),0xe6e0cf);
+  part(b,'box',at(m,0,1.88,0,1.14,.28,.62),0xf45635);
+  for(const s of [-1,1]){
+    part(b,'box',at(m,0,1.35,.27*s,.67,.36,.04),0x183638);
+    part(b,'box',at(m,0,.7,.27*s,.95,.6,.04),0xd65134);
+    part(b,'box',at(m,.58*s,1,0,.06,1.3,.07),0x23272c);
+    part(b,'box',at(m,.75*s,.9,0,.06,1.1,.07),0x23272c);
+    part(b,'box',at(m,.67*s,.36,0,.2,.06,.07),0x23272c);
+    part(b,'box',at(m,.71*s,1.41,0,.11,.26,.15),0x178051);
+  }
+}
+// Sweep a set of horizontal body rings with chamfered corners. A consistent
+// winding and sloped normals let the clearcoat catch the skyline as cars turn.
+export function car(b,matrix,body){
+  const hull=(profiles,color,style)=>{
+    let last;
+    for(const [y,w,f,r,bevel] of profiles){
+      const ring=[[w-bevel,f],[-w+bevel,f],[-w,f-bevel],[-w,r+bevel],[-w+bevel,r],[w-bevel,r],[w,r+bevel],[w,f-bevel]]
+        .map(([x,z])=>new THREE.Vector3(x,y,z).applyMatrix4(matrix));
+      if(last){
+        for(let i=0;i<8;i++){
+          const j=(i+1)%8,lower=last[i],upper=ring[i];
+          const n=new THREE.Vector3().subVectors(upper,lower).cross(new THREE.Vector3().subVectors(last[j],lower)).normalize();
+          b.quad(lower.toArray(),upper.toArray(),ring[j].toArray(),last[j].toArray(),n.toArray(),rgb(color),style);
+        }
+      }
+      last=ring;
+    }
+    b.polygon(last.map(p=>[p.x,p.z]),[],last[0].y,rgb(color),style);
+  };
+  hull([[.28,.81,2.1,-2.1,.25],[.42,.905,2.24,-2.23,.2],[.73,.92,2.21,-2.2,.18],
+    [.86,.87,2.07,-2.13,.22],[.96,.82,1.26,-1.72,.12]],body,STYLE.PAINT);
+  hull([[.956,.8,1.26,-1.72,.1],[1.405,.68,.51,-1.08,.16]],0x314d60,STYLE.GLASS);
+  hull([[1.398,.704,.54,-1.1,.15],[1.475,.61,.43,-1.02,.17]],body,STYLE.PAINT);
+  const trim=(x,y,z,w,h,d,col,style=STYLE.PLAIN,rx=0,rz=0)=>part(b,'box',at(matrix,x,y,z,w,h,d,rx,0,rz),col,style);
+  trim(0,.496,2.24,1,.21,.025,0x141e20);
+  trim(0,.51,2.269,.39,.123,.015,0xe7ded0);trim(0,.51,-2.26,.39,.123,.015,0xe7ded0);
+  for(const side of [-1,1]){
+    trim(.746*side,1.19,-.31,.069,.484,.102,0x151d26,STYLE.PLAIN,0,.26*side);
+    trim(.88*side,1.045,.91,.21,.112,.161,body,STYLE.PAINT);
+    trim(.647*side,.682,2.226,.414,.103,.035,0xfff4d6,STYLE.LAMP);
+    trim(.59*side,.7,-2.218,.48,.101,.042,0xbf251a,STYLE.TAIL);
+
+    for(const z of [-1.36,1.36]){
+      part(b,'cyl',at(matrix,.829*side,.33,z,.676,.265,.676,0,0,Math.PI/2),0x171b20);
+      part(b,'cyl',at(matrix,.967*side,.33,z,.417,.019,.417,0,0,Math.PI/2),0x9ca4ae);
+      part(b,'cyl6',at(matrix,.984*side,.33,z,.176,.021,.176,0,0,Math.PI/2),0x333940);
+    }
+  }
 }
 export function carGeometry() {
   const b = new MeshBuilder(1024); car(b, base(0, 0, 0), 0xffffff); return b.geometry();

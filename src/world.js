@@ -1,3 +1,7 @@
+import {Interior} from './interiors.js';
+import { Climate } from './climate.js';
+import { Layers } from './layers.js';
+import { surfaceUniforms } from './materials.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeAvatar, applyAppearance, animateAvatar, disposeAvatar } from './avatar.js';
@@ -12,7 +16,7 @@ import { MapLabels } from './map-labels.js';
 import { Pedestrians } from './pedestrians.js';
 import { groundMaterial, grassMaterial, grassGeometry } from './nature.js';
 
-const SUN_DIRECTION = new THREE.Vector3(-.48, .74, -.34).normalize();
+
 const GRAVITY = 9.81, JUMP_SPEED = 4.2, STEP = .45, BODY = 1.75, EYE = 1.68, CELL = 30, REBASE = 6000, MAX_ALTITUDE = 1200;
 // Hand-modeled landmarks appear whenever they are within range. `clear` removes the map footprints
 // the model replaces so they do not poke through it.
@@ -31,12 +35,14 @@ export class World {
     this.keys = new Set(); this.labels = []; this.peers = new Map(); this.collisionGrid = new Map();
     this.walkView = 'first'; this.flying = false; this.night = false; this.nearbyCount = 0; this.stride = 0; this.lastBroadcast = 0; this.lastStream = 0;
     this.velocity = new THREE.Vector3(); this.grounded = true; this.fov = 58; this.renderDistance = DEFAULT_RENDER_DISTANCE;
-    this.uniforms = { uNight: { value: 0 }, uTime: { value: 0 }, uSkyTint: { value: new THREE.Color(SKY.day.horizon) } };
+    this.uniforms = { ...surfaceUniforms(), uNight: { value: 0 }, uTime: { value: 0 }, uSkyTint: { value: new THREE.Color(SKY.day.horizon) } };
     this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(SKY.day.fog, this.renderDistance * .65, this.renderDistance * 1.3);
     this.camera = new THREE.PerspectiveCamera(this.fov, 1, .1, 20000);
     // A logarithmic depth buffer keeps centimeter-thin ground layers (paint, curbs, lawns) from flickering.
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75)); this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.maxRatio=Math.min(devicePixelRatio,1.65);
+    this.renderer.setPixelRatio(this.maxRatio); this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.slowFrames=0;this.fastFrames=0;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
@@ -50,7 +56,7 @@ export class World {
     this.scene.add(this.sun, this.sun.target);
     this.materials = {
       solid: facadeMaterial(this.uniforms), water: waterMaterial(this.uniforms),
-      ground: groundMaterial(),grass:grassMaterial(this.uniforms),grassGeometry:grassGeometry(),
+      ground: groundMaterial(this.uniforms),grass:grassMaterial(this.uniforms),grassGeometry:grassGeometry(),
       pool: new THREE.MeshBasicMaterial({ map: this.glowTexture(), color: 0xffc27a, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, visible: false }),
       poolGeometry: new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2)
     };
@@ -64,11 +70,17 @@ export class World {
     this.chunks = new ChunkManager({ client, root: this.root, materials: this.materials, addColliders: list => this.addColliders(list), removeColliders: list => this.removeColliders(list) });
     this.details = new DetailStreamer(client, data => this.chunks.refreshBounds(data.bounds));
     this.mapLabels = new MapLabels(document.querySelector('#scene-labels'),document.querySelector('#street-name'));
-    this.chunks.onChunk=chunk=>{if(chunk.refreshing&&this.place)this.reconcilePlayer();};
+    this.layers=new Layers(this);
+    this.climate=new Climate(this,state=>this.onClimate?.(state));
+    this.chunks.onChunk=chunk=>{this.layers.adopt(chunk);if(chunk.refreshing&&this.place)this.reconcilePlayer();};
     this.traffic = this.makeTraffic(70);
     this.pedestrians = new Pedestrians(this.scene);
     this.player = makeAvatar(this.appearance); this.player.visible = false; this.scene.add(this.player);
-    this.clock = new THREE.Clock(); this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container);
+    this.clock = new THREE.Clock();
+    if('IntersectionObserver' in window){
+      this.observer=new IntersectionObserver(([entry])=>{this.offscreen=!entry.isIntersecting});
+      this.observer.observe(container);
+    } this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container);
     this.renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); this.contextLost = true; document.querySelector('#scene-error-text').textContent = 'The 3D graphics context was interrupted. Reload this page to enter the world again.'; document.querySelector('#scene-error').hidden = false; });
     this.setView('first'); this.animate();
   }
@@ -117,6 +129,7 @@ export class World {
     this.mapLabels.clear();
     this.place = { ...place, lat: origin.lat, lon: origin.lon };
     this.landmarks = landmarks; this.buildLandmarks();
+    if(!preserve)this.climate.visit(place);
     if (!preserve) { this.spawn(); this.flying = false; this.velocity.set(0, 0, 0); this.look.yaw = 0; this.look.pitch = 0; this.setView(this.walkView); }
     this.chunks.update(this.player.position.x, this.player.position.z);
     onStage?.('Planting grass and warming up the graphics', .9);
@@ -166,13 +179,14 @@ export class World {
     this.landmarks = LANDMARKS.map(l => ({ ...l, at: project(l.lat, l.lon, origin) })).filter(l => Math.hypot(...l.at) < l.range);
     this.chunks.rebase(origin, shift.x, shift.z, this.landmarks.map(({ at, clear }) => ({ at, clear })), scaleX);
     this.pedestrians.rebase(shift.x, shift.z, scaleX);
+    this.climate.visit(this.place);
     for (const p of [this.player.position, this.camera.position, this.controls.target]) { p.x *= scaleX; p.add(shift); }
     for (const peer of this.peers.values()) for (const p of [peer.position, peer.userData.target]) if (p) { p.x *= scaleX; p.add(shift); }
     this.buildLandmarks();
   }
   setRenderDistance(meters) {
     this.renderDistance = this.chunks.renderDistance = THREE.MathUtils.clamp(Number.isFinite(meters) ? meters : DEFAULT_RENDER_DISTANCE, 250, 2500);
-    this.scene.fog.near = this.renderDistance * .65; this.scene.fog.far = this.renderDistance * 1.3;
+    this.scene.fog.near = this.renderDistance * .65; this.scene.fog.far = this.renderDistance * 1.3;this.climate.fog();
     if (this.place) this.chunks.update(this.player.position.x, this.player.position.z, this.velocity.x, this.velocity.z);
   }
   configureDetails(config){this.details.url=config.osmDetailsUrl;this.details.enabled=config.osmDetails!==false;this.details.footprints=config.buildingFootprints!==false;this.details.reset();}
@@ -296,7 +310,7 @@ export class World {
     const shadow = this.sun.shadow.camera;
     if (Math.abs(shadow.right - half) > half * .15) { Object.assign(shadow, { left: -half, right: half, top: half, bottom: -half, near: 10, far: 4000 }); shadow.updateProjectionMatrix(); this.sun.shadow.normalBias = texel * 1.2; }
     this.sun.target.position.set(snap(focus.x), 0, snap(focus.z));
-    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIRECTION, 1800);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sky.uniforms.sun.value, 1800);
   }
 
   // --- Traffic: cars drive the streets of nearby chunks in their lane ----------------------------
@@ -337,14 +351,38 @@ export class World {
     t.mesh.instanceMatrix.needsUpdate = true;
   }
 
-  setNight(enabled) {
-    this.night = enabled; const sky = enabled ? SKY.night : SKY.day;
-    this.sky.uniforms.top.value.set(sky.top); this.sky.uniforms.horizon.value.set(sky.horizon); this.sky.uniforms.ground.value.set(sky.ground); this.sky.uniforms.night.value = enabled ? 1 : 0;
-    this.scene.fog.color.set(sky.fog); this.uniforms.uNight.value = enabled ? 1 : 0; this.uniforms.uSkyTint.value.set(sky.horizon);
-    this.ambient.intensity = enabled ? .55 : 2.1; this.sun.intensity = enabled ? .45 : 2.7; this.sun.color.set(enabled ? 0x9fb8ff : 0xfff1d6);
-    this.renderer.toneMappingExposure = enabled ? .9 : 1.05; this.materials.pool.visible = enabled;
-    this.ground.material.color.set(enabled ? 0x3b4440 : 0xa9ad98);
+  nearestEntry(){
+    const p=this.player.position;if(p.y>4)return;
+    let best=null,distance=9;
+    for(const c of this.chunks.chunks.values()){
+      if(!c.venues||p.x<c.bounds.minX-9||p.z<c.bounds.minZ-9||p.x>c.bounds.maxX+9||p.z>c.bounds.maxZ+9)continue;
+      for(const v of c.venues){
+        const d=Math.hypot(v.x-p.x,v.z-p.z);
+        if(d<distance){best=v;distance=d}
+      }
+    }
+    return best;
   }
+  venues(){
+    const p=this.player.position,all=[];
+    for(const c of this.chunks.chunks.values())for(const v of c.venues||[]){
+      const distance=Math.hypot(v.x-p.x,v.z-p.z);
+      if(distance<=this.renderDistance)all.push({...v,distance});
+    }
+    return all.sort((a,b)=>a.distance-b.distance);
+  }
+  enter(place){
+    if(this.room||!this.place)return;
+    this.outside={yaw:this.look.yaw,pitch:this.look.pitch,view:this.walkView};
+    this.releaseInput();this.room=new Interior(place,this);this.look.yaw=0;this.look.pitch=-.08;
+    this.setView('first');
+  }
+  leave(){
+    if(!this.room)return;
+    this.releaseInput();this.room.dispose(this.materials.solid);this.room=null;
+    this.look.yaw=this.outside.yaw;this.look.pitch=this.outside.pitch;this.setView(this.outside.view);
+  }
+  setNight(enabled){this.climate.set(enabled?'night':'day')}
   updatePeers(players) {
     const ids = new Set();
     for (const p of players) {
@@ -370,8 +408,27 @@ export class World {
   resize() { const w = this.container.clientWidth, h = this.container.clientHeight; if (!w || !h) return; this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h); }
   animate = () => {
     this.frame = requestAnimationFrame(this.animate);
+    if(document.hidden||this.offscreen){this.clock.getDelta();return}
     const dt = Math.min(this.clock.getDelta(), .1), time = this.clock.elapsedTime, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.uniforms.uTime.value = reduced ? 0 : time;
+    if(this.room){
+      this.climate.update(time,reduced);
+      this.room.move(dt,this.keys,this.look.yaw);
+      this.look.update(this.room.position,0,EYE);
+      this.renderer.render(this.room.scene,this.camera);
+      return;
+    }
+    // Keep the full map resident. Scale pixel cost when a device struggles.
+    if(this.place){
+      this.slowFrames=dt>.047?this.slowFrames+1:0;
+      this.fastFrames=dt<.022?this.fastFrames+1:0;
+      const ratio=this.renderer.getPixelRatio();
+      if(this.slowFrames>=12||this.fastFrames>=240){
+        const next=THREE.MathUtils.clamp(ratio+(this.slowFrames>=12?-.18:.1),Math.min(.72,this.maxRatio),this.maxRatio);
+        if(Math.abs(next-ratio)>.01)this.renderer.setPixelRatio(next);
+        this.slowFrames=this.fastFrames=0;
+      }
+    }
     let moving = false;
     if (this.place) {
       moving = this.move(dt);
@@ -390,6 +447,9 @@ export class World {
       this.look.update(this.player.position, bob, EYE);
     } else { this.controls.target.copy(this.player.position).add(new THREE.Vector3(0, 1.4, 0)); this.controls.update(); this.followCamera(); }
     this.sky.mesh.position.copy(this.camera.position); this.updateSun();
+    if(this.place){this.climate.update(time,reduced);this.layers.update(time);
+      if(time>(this.nextEntryCheck||0)){this.nextEntryCheck=time+.35;this.onEntry?.(this.nearestEntry())}
+    }
     this.renderer.render(this.scene, this.camera);
     this.mapLabels?.update(this,time);
     const direction = this.camera.getWorldDirection(new THREE.Vector3()), bearing = Math.atan2(direction.x, -direction.z);

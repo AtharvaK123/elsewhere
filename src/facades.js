@@ -1,3 +1,4 @@
+import {reliefShader,facadeTextures,facadeNormals} from './materials.js';
 import * as THREE from 'three';
 
 // Generated architectural detail; these pixels are not photographs of real facades.
@@ -53,24 +54,31 @@ export function applyFacadeAttributes(geometry, { style, seed, color }) {
 
 // Styles 0-3 are building facades. Higher styles share the same material for everything else:
 // plain painted props, foliage that sways, lamps that glow at night, glass, and traffic signals.
-export const STYLE = { OFFICE: 0, STONE: 1, BRICK: 2, HOUSE: 3, PLAIN: 9, FOLIAGE: 10, LAMP: 11, GLASS: 12, SIGNAL: 13, SOLAR:14 };
+export const STYLE = { OFFICE: 0, STONE: 1, BRICK: 2, HOUSE: 3, PLAIN: 9, FOLIAGE: 10, LAMP: 11, GLASS: 12, SIGNAL: 13, SOLAR:14,PAINT:19,TAIL:20 };
 
 export function facadeMaterial(uniforms) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .82, metalness: 0 });
+  const material = new THREE.MeshPhysicalMaterial({ clearcoat:1,clearcoatRoughness:.11,vertexColors: true, roughness: .82, metalness: 0 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; attribute vec2 facadeUv; attribute vec2 facadeInfo; varying float vFacade; varying vec2 vFacadeUv; varying vec2 vFacadeInfo;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uWind; varying vec3 vPaintPoint; attribute vec2 facadeUv; attribute vec2 facadeInfo; varying float vFacade; varying vec2 vFacadeUv; varying vec2 vFacadeInfo;')
+      .replace('#include <color_vertex>',`#include <color_vertex>
+#ifdef USE_INSTANCING_COLOR
+if(abs(facadeInfo.x-19.)>.5)vColor.xyz=color.xyz;
+#endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-float vertexStyle = floor(facadeInfo.x + 0.5);
+vPaintPoint=position;float vertexStyle = floor(facadeInfo.x + 0.5);
 vFacade = vertexStyle < 8.5 && abs(objectNormal.y) < 0.5 ? 1.0 : 0.0; vFacadeUv = facadeUv; vFacadeInfo = facadeInfo;
 if (abs(vertexStyle - 10.0) < 0.5) {
   // Leaves sway in a gentle breeze; facadeUv.y weights the motion toward the crown's top.
-  float phase = uTime * 1.3 + position.x * 0.21 + position.z * 0.17 + facadeInfo.y * 6.0;
+  float phase = uTime * (1.1+uWind*.055) + position.x * 0.21 + position.z * 0.17 + facadeInfo.y * 6.0;
   transformed.x += sin(phase) * 0.09 * facadeUv.y; transformed.z += cos(phase * 0.83) * 0.07 * facadeUv.y;
 }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
+varying vec3 vPaintPoint;
+${reliefShader}
+${facadeTextures}
 uniform float uNight; uniform float uTime; uniform vec3 uSkyTint;
 varying float vFacade; varying vec2 vFacadeUv; varying vec2 vFacadeInfo;
 float facadeHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -83,7 +91,8 @@ float facadeBox(vec2 f, vec2 lo, vec2 hi, vec2 w) {
 float facadeGlass = 0.0, facadeLit = 0.0, facadeShine = 0.0; vec2 facadeId = vec2(0.0); vec3 facadeEmit = vec3(0.0);
 float fragmentStyle = floor(vFacadeInfo.x + 0.5);
 if (fragmentStyle > 8.5) {
-  if (abs(fragmentStyle - 11.0) < 0.5) facadeEmit = vec3(1.0, 0.82, 0.55) * 2.2 * uNight;
+  if(fragmentStyle==20.)facadeEmit=vec3(.98,.04,.01)*(.5+uNight);
+  else if (abs(fragmentStyle - 11.0) < 0.5) facadeEmit = vec3(1.0, 0.82, 0.55) * 2.8 * uNight;
   else if (abs(fragmentStyle - 12.0) < 0.5) { facadeGlass = 1.0; facadeShine = 1.0; }
   else if (abs(fragmentStyle - 14.0) < 0.5) {
     vec2 cell=vFacadeUv/vec2(1.05,1.75),w=fwidth(cell);
@@ -143,11 +152,21 @@ if (fragmentStyle > 8.5) {
 } else if (fragmentStyle < 8.5) {
   diffuseColor.rgb *= vec3(0.69, 0.74, 0.79);
 }`)
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+${facadeNormals}`)
+      .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+material.clearcoat=paint;
+#endif`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.34, facadeGlass);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 float facing = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
 totalEmissiveRadiance += uSkyTint * facadeGlass * (0.05 + pow(facing, 3.0) * (0.32 + facadeShine * 0.2)) * (1.0 - uNight);
 totalEmissiveRadiance += vec3(1.0, 0.72, 0.42) * facadeLit * (0.22 + facadeHash(facadeId.yx + 7.0) * 0.3);
+if(paint+facadeGlass>.01){
+  vec3 reflected=mirrored(normal);
+  totalEmissiveRadiance+=reflected*(.095+.43*pow(facing,3.))*(paint+facadeGlass);
+}
 totalEmissiveRadiance += facadeEmit;`);
   };
   material.customProgramCacheKey = () => 'elsewhere-facade-v4';
@@ -163,7 +182,7 @@ export function waterMaterial(uniforms) {
       .replace('#include <common>', '#include <common>\nattribute vec2 facadeUv; varying vec2 vWaterUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWaterUv = facadeUv;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uNight; uniform vec3 uSkyTint; varying vec2 vWaterUv;')
+      .replace('#include <common>', '#include <common>\nuniform samplerCube uCity; uniform float uTime; uniform float uNight; uniform vec3 uSkyTint; varying vec2 vWaterUv;')
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
 vec2 q = vWaterUv * 0.35;
 float rippleDetail = 1.0 - smoothstep(0.25, 1.5, max(length(dFdx(q)), length(dFdy(q))));
@@ -171,6 +190,8 @@ vec2 ripple = vec2(sin(q.x * 1.7 + uTime * 1.1) + sin(q.y * 2.3 - uTime * 0.9) *
 normal = normalize(normal + (viewMatrix * vec4(ripple.x, 0.0, ripple.y, 0.0)).xyz);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 float waterFacing = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+vec3 reflected=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+totalEmissiveRadiance+=textureCube(uCity,reflected).rgb*(.12+.36*pow(waterFacing,3.));
 totalEmissiveRadiance += uSkyTint * pow(waterFacing, 4.0) * 0.45 * (1.0 - uNight * 0.7);`);
   };
   material.customProgramCacheKey = () => 'elsewhere-water-v1';

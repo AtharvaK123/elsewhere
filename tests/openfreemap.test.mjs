@@ -52,7 +52,8 @@ test('OpenMapTiles heights, colours, suspended bases, and street details are pre
   assert.deepEqual(featureTags('landcover', { class: 'grass', subclass: 'flowerbed' }), { area: 'flowerbed' });
   assert.deepEqual(featureTags('water', { class: 'swimming_pool' }), { natural: 'water', water: 'swimming_pool' });
   assert.deepEqual(featureTags('poi', { class: 'waste_basket', subclass: 'waste_basket' }), { poi: 'waste_basket', subclass: 'waste_basket' });
-  assert.equal(featureTags('poi', { class: 'office' }), null);
+  assert.deepEqual(featureTags('poi', { class: 'office' }), {poi:'office'});
+  assert.equal(featureTags('poi', {class:'unmapped'}),null);
 });
 
 test('courtyards remain walkable while surrounding building walls block movement', () => {

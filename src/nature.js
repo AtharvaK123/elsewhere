@@ -1,7 +1,8 @@
+import {reliefShader,groundTextures,groundNormals} from './materials.js';
 import * as THREE from 'three';
 import { project, pointInPolygon } from './geo.js';
 
-export const SURFACE = { GRASS: 15, EARTH: 16, SAND: 17 };
+export const SURFACE = { GRASS: 15, EARTH: 16, SAND: 17, ASPHALT: 18 };
 export const grassyAreas = new Set(['grass','park','garden','meadow','village_green','recreation_ground','golf_course','orchard','allotments','cemetery','residential','school','college','university','kindergarten']);
 export function surfaceType(area) {
   return grassyAreas.has(area) ? SURFACE.GRASS : ['wood','forest','scrub','heath','flowerbed','farmland'].includes(area) ? SURFACE.EARTH : ['sand','beach'].includes(area) ? SURFACE.SAND : 9;
@@ -19,17 +20,20 @@ export function natureExclusions(elements,origin){
 
 // Meter-scale, continuous ground texture. Screen-space filtering avoids a noisy
 // shimmer in the distance; roads, paving and roofs keep their own materials.
-export function groundMaterial() {
+export function groundMaterial(uniforms) {
   const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   material.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,uniforms);
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec2 facadeInfo; varying vec2 vGroundMeters; varying float vGroundKind;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvGroundMeters=position.xz;vGroundKind=facadeInfo.x;');
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
+${reliefShader}
+${groundTextures}
 varying vec2 vGroundMeters;varying float vGroundKind;
 float earthHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float earthNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(earthHash(i),earthHash(i+vec2(1,0)),f.x),mix(earthHash(i+vec2(0,1)),earthHash(i+1.0),f.x),f.y);}`)
       .replace('#include <color_fragment>',`#include <color_fragment>
-if(vGroundKind>14.5){
+if(vGroundKind>14.5&&vGroundKind<17.5){
   vec2 p=vGroundMeters;float pixel=max(length(dFdx(p)),length(dFdy(p)));
   float patchiness=earthNoise(p*.16)*.6+earthNoise(p*.48)*.4;
   float grain=mix(.5,earthNoise(p*23.0),1.0-smoothstep(.018,.12,pixel));
@@ -43,7 +47,8 @@ if(vGroundKind>14.5){
     diffuseColor.rgb*=1.0-blade*.16*(1.0-smoothstep(.025,.10,pixel));
   }else if(vGroundKind<16.5)diffuseColor.rgb*=.7+patchiness*.35+mid*.16+grain*.15;
   else diffuseColor.rgb*=.86+patchiness*.12+grain*.14;
-}`);
+}`).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+${groundNormals}`);
   };
   material.customProgramCacheKey=()=> 'elsewhere-ground-nature-v2';return material;
 }

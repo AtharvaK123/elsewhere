@@ -10,7 +10,7 @@ for (const place of DESTINATIONS.slice(0,4)) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data=await response.json();
     if (!data.elements?.length) throw new Error('No map features');
-    const compact={version:0.6,attribution:'© OpenStreetMap contributors, ODbL',fetchedAt:new Date().toISOString(),elements:data.elements.map(({id,tags,geometry})=>({id,tags,geometry}))};
+    const compact={version:0.6,attribution:'© OpenStreetMap contributors, ODbL',fetchedAt:new Date().toISOString(),elements:data.elements.map(({id,tags,geometry,lat,lon})=>({id,tags,geometry,lat,lon}))};
     await writeFile(`dist/assets/${place.id}.json`,JSON.stringify(compact));
     console.log(`${place.id}: ${data.elements.length} map features`);
   } catch(error) {console.error(`${place.id}: ${error.message}`);}

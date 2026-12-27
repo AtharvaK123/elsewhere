@@ -33,7 +33,7 @@ export function overpassQuery(place) {
   const r = place.radius || 900;
   const dy = r / 110540, dx = r / (111320 * Math.cos(place.lat * Math.PI / 180));
   const box = `${place.lat - dy},${place.lon - dx},${place.lat + dy},${place.lon + dx}`;
-  return `[out:json][timeout:35];(way[building](${box});way[highway](${box});way[leisure=park](${box});way[landuse=grass](${box});way[natural=water](${box});way[natural=coastline](${box});way[waterway=riverbank](${box}););out tags geom;`;
+  return `[out:json][timeout:35];(way[building](${box});node[amenity=fuel](${box});way[amenity=fuel](${box});way[highway](${box});way[leisure=park](${box});way[landuse=grass](${box});way[natural=water](${box});way[natural=coastline](${box});way[waterway=riverbank](${box}););out tags geom;`;
 }
 export function pointInPolygon(x, z, points) {
   let inside = false;

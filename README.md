@@ -1,32 +1,52 @@
-Every trip doubles as a loading screen. While the portal, warp, or cloud animation plays, the game downloads the destination's map tiles, OpenStreetMap building details, and (in the U.S.) fill-in building footprints in parallel; builds the neighbourhood nearest first out toward the view distance; then compiles shaders and uploads geometry before revealing it. The progress bar names each stage. The nearest 320 m is always complete on arrival. Farther blocks get a nine-second building budget and the rest streams in as you explore. A slow detail service is given up to 20 seconds and then continues in the background, so a trip never fails because of it.
-
 # Elsewhere
 
-A full-screen 3D travel game powered by OpenFreeMap and Three.js. The world fills the window. A floating glass dock opens travel, saved places, party, and settings. There is no scrolling page around the game.
+[Explore the world](https://atharvak123.github.io/elsewhere/) · [Portfolio playground](https://atharvak123.github.io/#playground)
 
-This project stays local. No deployment or source upload is part of these commands.
+Walk or fly through a city built from OpenStreetMap data. Start in Lower Manhattan, pick another destination from **Travel**, or try the three city layers to see how a map becomes a 3D scene.
+
+## Try it in a minute
+
+1. Click or drag the scene to look around. Walk with **WASD** or use the touch controls. **Esc** releases the mouse.
+2. Open the time and weather button under the location name. Compare **Blocks**, **Model** and **Finished** from the same spot. Select **Local time**, **Day** or **Night** to change the light.
+3. Open **Interiors** to choose a space. Near an entrance, **E** takes you straight inside. Use **E** or **Exit** to return to the street.
+
+## How the world is built
+
+| Stage | What happens | Source |
+| --- | --- | --- |
+| Map | A worker reads vector tiles or bundled snapshots. Roads, building outlines, courtyards and points of interest become local coordinates in meters. | [Map worker](src/map-worker.js) |
+| Blocks | A flood fill groups land between roads in each chunk. Oriented boxes show approximate building volumes. | [Block planning](src/blocks.js) |
+| Model | The builder extrudes the original outlines, keeps courtyard holes and elevated sections, and adds road surfaces, structures and street details. Walking collisions use this geometry even in the block view. | [Chunk builder](src/chunk-builder.js) |
+| Surfaces | Near the camera, parallax occlusion mapping traces a short path through scanned height fields for asphalt, brick and concrete. Normal maps shade the relief. Distant surfaces skip the expensive steps. | [Materials](src/materials.js) |
+| Light | The renderer adds moving sunlight, shadows, illuminated windows, layered metallic car paint and clearcoat. A 96-pixel-per-face cube map reflects simplified nearby building masses on cars, glass, water and wet roads. It refreshes as the view moves or the city changes. | [Layers](src/layers.js) and [shaders](src/facades.js) |
+| Weather | The selected destination determines sunlight, local time and weather. Cloud cover, wind, rain, snow and fog affect visibility and surface appearance. | [Climate](src/climate.js) |
+
+### What comes from the map
+
+The map supplies building footprints, road geometry, available elevations above ground and use tags. Where tags are missing, Elsewhere estimates a use from height and nearby buildings. The [interior generator](src/interiors.js) builds separate, walkable scenes with furniture collisions. Every layout is fictional, including those associated with a named location.
+
+Offices include reception, workstations, cubicles and a restroom. Gas stations have fuel islands, hoses, pumps, a canopy and a convenience store. Other layouts include markets, cafés, apartments and libraries. If no nearby office or fuel station is available, the menu offers a labeled example. The outdoor player stays in place during the visit.
+
+### Local time and weather
+
+[Open-Meteo](https://open-meteo.com/) receives the selected destination coordinates rounded to three decimals. The game requests current model conditions and the time zone on arrival, then refreshes every 15 minutes. It does not request device geolocation. An outage triggers a retry after three minutes. Recent conditions can appear as cached for up to 30 minutes. Solar position still uses the destination and UTC. Unknown time zones display UTC until a lookup succeeds.
+
+### Graphics and performance
+
+The browser needs WebGL 2. Nearby terrain can display up to 24 instances of a photogrammetry rock model. Pixel resolution adjusts to frame time, and rendering pauses when the scene is offscreen. For slower devices, lower **View distance** and **Street life** in Settings.
 
 ## Run locally
 
-Use Node.js 22 or newer. From this project folder:
+Use Node.js 22 or newer. In the repository root, run
 
 ```sh
-npm install
+npm ci
+npm test
 npm run build
 npm run dev
 ```
 
-On Windows PowerShell, use `npm.cmd` if script execution is disabled:
-
-```powershell
-cd C:\Users\kadam\Desktop\BeAll\elsewhere
-npm.cmd run build
-npm.cmd run dev
-```
-
-Open **http://127.0.0.1:4173**. If the server is already running, refresh that address after rebuilding. Opening `dist/index.html` directly does not work: browsers require an HTTP server for the game modules and map worker. The game now explains this instead of leaving a loading spinner.
-
-Edit files in `src/`, then run the build again. `dist/app.js` and `dist/map-worker.js` are generated files; the server does not rebuild automatically.
+Open [localhost on port 4173](http://127.0.0.1:4173/). Edit the source under `src/` and rebuild to refresh the bundles in `dist/`. The GitHub Pages workflow tests and rebuilds the project on pushes to `main`.
 
 ## Play
 
@@ -164,6 +184,8 @@ node tests/street-life-browser.mjs
 The browser check uses Chrome at its standard Windows location, or the executable path in `CHROME_PATH`. It verifies live destination changes, all three travel styles, a coordinate destination, movement, bookmarks, desktop/mobile viewport sizing, two-tab party chat, unavailable map recovery, hung settings requests, missing bundles, and direct-file startup guidance. The streaming check also asserts mesh identity through turns, chunk boundaries, and origin changes, full-distance props, the view-distance slider, and day/night rendering. The street-life check visits Rutgers, verifies mapped storefronts and moving residents, and exercises crowd controls, persistence, night, and mobile layouts. Screenshots and results are written to ignored `artifacts/`.
 
 ## Attribution
+
+[Poly Haven](https://polyhaven.com/) supplies the CC0 scan assets. See [asset credits and processing details](dist/assets/LICENSE.md). [Open-Meteo](https://open-meteo.com/) supplies weather estimates under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Fill-in building footprints (U.S.): Oak Ridge National Laboratory and FEMA Geospatial Response Office, [USA Structures](https://gis-fema.hub.arcgis.com/pages/usa-structures), CC BY 4.0. The credit appears in the game whenever fill-ins are shown.
 

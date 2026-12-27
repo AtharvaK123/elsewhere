@@ -35,6 +35,8 @@ try{
  await page.locator('[data-view="explore"]').click();assert.equal(await page.locator('#travel-panel').isVisible(),false);
  await page.keyboard.press('t');assert.equal(await page.locator('#travel-panel').isVisible(),true);await page.locator('.panel-heading').click();
  await page.waitForTimeout(300);await page.screenshot({path:'artifacts/game-travel.png'});await page.keyboard.press('Escape');
+ if((await state()).night)await page.locator('#day-button').click();
+ assert.equal((await state()).night,false);
  await page.locator('#day-button').click();assert.equal((await state()).night,true);await page.screenshot({path:'artifacts/game-night.png'});await page.locator('#day-button').click();
  assert.equal((await state()).walking,true,'The world starts on foot');await page.locator('#world').focus();
  const before=(await state()).position;let moved=false;

@@ -1,3 +1,4 @@
+import { planNeighborhood } from './blocks.js';
 import * as THREE from 'three';
 import { project, buildingHeight, pointInPolygon } from './geo.js';
 import { STYLE, facadeStyle, facadeColor, hash32 } from './facades.js';
@@ -141,7 +142,7 @@ function randomInPolygon(pts, holes, box, random, tries = 12) {
 }
 
 // Continuous miter joins keep bends closed without stacking coplanar discs and strips.
-function ribbon(b, pts, width, y, color, { down = false } = {}) {
+function ribbon(b, pts, width, y, color, { down = false, style = STYLE.PLAIN } = {}) {
   const h = width / 2, c = rgb(color);
   const offsets = pts.map((p, i) => {
     const a = pts[Math.max(0, i - 1)], q = pts[Math.min(pts.length - 1, i + 1)];
@@ -157,7 +158,7 @@ function ribbon(b, pts, width, y, color, { down = false } = {}) {
     const [ax, az] = pts[i], [bx, bz] = pts[i + 1], length = Math.hypot(bx - ax, bz - az); if (!length) continue;
     const [dx, dz] = offsets[i], [ex, ez] = offsets[i + 1];
     const quad = [[ax + dx, y, az + dz], [bx + ex, y, bz + ez], [bx - ex, y, bz - ez], [ax - dx, y, az - dz]];
-    b.quad(...quad, [0, 1, 0], c, STYLE.PLAIN, 0, [ax, az], [bx, bz], [bx, bz], [ax, az]);
+    b.quad(...quad, [0, 1, 0], c, style, 0, [ax, az], [bx, bz], [bx, bz], [ax, az]);
     if (down) b.quad(...quad, [0, -1, 0], c);
   }
 }
@@ -205,6 +206,9 @@ export function* buildChunk(input) {
 
   // How built-up this chunk is decides urban sidewalks vs. suburban lawns.
   const buildings = elements.filter(e => e.tags.building && e.kind === 1);
+  const {lots,masses,venues}=planNeighborhood({buildings,geo,roads,rect,origin,elements,cleared,orientedBox});
+  const stones=[];
+  yield;
   const coveredParking=(x,z)=>input.coveredParking?.(x,z)||buildings.some(e=>(e.tags.parkingCanopy||e.tags.building==='carport')&&pointInPolygon(x,z,geo(e).pts)&&!geo(e).holes.some(h=>pointInPolygon(x,z,h)));
   let footprint = 0, heightSum = 0;
   for (const e of buildings) { if(openStructure(e.tags))continue;const a = Math.abs(ringArea(geo(e).pts)); footprint += a; heightSum += buildingHeight(e.tags) * a; }
@@ -280,7 +284,7 @@ export function* buildChunk(input) {
       const cell=Math.floor(x*1.2)+','+Math.floor(z*1.2);if(grassCells.has(cell))continue;grassCells.add(cell);
       grass.push(x,y+.012,z,(wild?1.1:.6)+random()*.55,random()*Math.PI*2,random());nature.grassTufts++;
       if(wild&&random()<.017)P.flowers(detail,x+.25,z+.2,random,[0xf1deb0,0xe7edf0,0xa68bc1]);
-      if(wild&&random()<.003){P.rock(detail,x,z,y,random);nature.rocks++;}
+      if(wild&&random()<.003){stones.push([x,y,z,.3+random()*.55,random()*Math.PI*2]);random();nature.rocks++;}
     }
   }
   function edgeFlowers(pts, chance) {
@@ -324,7 +328,7 @@ export function* buildChunk(input) {
       return;
     }
     const service = kind === 'service' || kind === 'track', highway = kind === 'motorway' || kind === 'trunk';
-    ribbon(ground, pts, width, (service ? Y.service : Y.road) + lift, unpaved ? 0x9d8a6a : service ? 0x6d7271 : 0x55595b, { down: !!lift });
+    ribbon(ground, pts, width, (service ? Y.service : Y.road) + lift, unpaved ? 0x9d8a6a : service ? 0x6d7271 : 0x55595b, { down: !!lift, style: unpaved ? STYLE.PLAIN : SURFACE.ASPHALT });
     if (lift) { bridgeSides(pts, width); return; }
     let length = 0; const cumulative = [0];
     for (let i = 1; i < pts.length; i++) { length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); cumulative.push(length); }
@@ -417,22 +421,21 @@ export function* buildChunk(input) {
 
   // --- Buildings ------------------------------------------------------------------------------
   let count = 0;
-  for (const e of buildings) {
-    const { pts, holes } = geo(e); if (pts.length < 3 || cleared(pts)) continue;
-    building(e, pts, holes); count++;
+  for (const {e,pts,holes,levels,frame} of lots) {
+    building(e, pts, holes,levels,frame); count++;
     if (count % 6 === 0) yield;
   }
 
-  function building(e, pts, holes) {
-    const tags = e.tags, levels=structureLevels(tags),height=levels.top,minY=levels.base;
+  function building(e, pts, holes,levels,frame) {
+    const tags = e.tags, height=levels.top,minY=levels.base;
     if(levels.open){
-      const obb=orientedBox(pts);
+      const obb=frame;
       const roofs=levels.solar&&tags.parkingCanopy&&obb?.halfShort>9?canopyRoofRings(pts,holes,roads.segments):[[pts,...holes]];
       for(const [outer,...inner]of roofs)canopy(e,open(outer),inner.map(open),levels);return;
     }
     if(levels.kind==='garage'){parkingGarage(e,pts,holes,levels);return;}
     const area = Math.abs(ringArea(pts)), seed = hash32(e.id), b = bounds(pts);
-    const house = !urban && minY === 0 && area < 280 && height <= 12, obb = house ? orientedBox(pts) : null;
+    const house = !urban && minY === 0 && area < 280 && height <= 12, obb = house ? frame : null;
     // An unspecified roof is extruded to its mapped height. Guessing a bounding-box gable
     // distorted L-shaped houses and changed the height of measured buildings.
     const pitched = house && tags['roof:shape'] === 'gabled' && obb && !holes.length && area / obb.area > .97 && obb.halfShort > 2.2;
@@ -621,6 +624,11 @@ export function* buildChunk(input) {
       const d = near.distance || 1, nx = (x - near.x) / d, nz = (z - near.z) / d;
       x = near.x + nx * (near.half + offset); z = near.z + nz * (near.half + offset); yaw = Math.atan2(-nx, -nz); return true;
     };
+    if(kind==='fuel'||sub==='fuel'){
+      // Keep pumps away from traffic and existing walls. Leave mapped canopies intact.
+      if(!blocked(x,z)&&!roads.onRoad(x,z,.9))P.pump(detail,x,z,yaw);
+      continue;
+    }
     if (shopType(e.tags)) continue;
     if (blocked(x, z) && !toSidewalk()) continue;
     if (blocked(x, z) || roads.onRoad(x, z, 0)) continue;
@@ -690,5 +698,5 @@ export function* buildChunk(input) {
     pedestrianRoutes.push(...walkingRoutes(geo(e).pts,{key,kind:e.tags.highway,width:roadWidth(e.tags),sidewalk,bridge:e.tags.bridge,blocked:walkBlocked,roads,rect}));
   }
 
-  return { solid: solid.arrays(), detail: detail.arrays(), ground: ground.arrays(), water: water.arrays(), grass:new Float32Array(grass),nature, glow, colliders, carRoads, pedestrianRoutes, shopSigns, buildingCount: count, urban,structures,mapLabels:collectMapLabels(elements,origin) };
+  return { masses, venues, stones, solid: solid.arrays(), detail: detail.arrays(), ground: ground.arrays(), water: water.arrays(), grass:new Float32Array(grass),nature, glow, colliders, carRoads, pedestrianRoutes, shopSigns, buildingCount: count, urban,structures,mapLabels:collectMapLabels(elements,origin) };
 }
